@@ -28,13 +28,13 @@ import threading
 import uuid
 from typing import Any, Optional
 
-from app.db.database import Database, utc_now
+from app.db.database import Database
 from app.models.analysis import Analysis
 from app.models.project import Project
 from app.schemas.analysis import AnalysisResult
 from app.services.analysis_service import AnalysisService, MAX_ATTEMPTS
 from app.services.fixture_registry import get_fixture_definition
-from app.services.website_analyzer import WebsiteAnalyzer, WebsiteParser
+from app.services.website_analyzer import WebsiteAnalyzer, build_analysis_payload
 
 # Statuses that indicate a run never finished cleanly and should be
 # reconciled by crash recovery.
@@ -451,8 +451,18 @@ class AnalysisRunner:
         if mode == "fixture":
             if not fixture_id:
                 raise ValueError("Fixture analyses require a fixture ID.")
+            if cancel_event.is_set():
+                raise InterruptedError("Analysis cancelled.")
             definition = get_fixture_definition(fixture_id)
-            result = self._analyze_html(definition.html, fixture_id, cancel_event)
+            # Fixtures run through the same analyser as live fetches so
+            # both modes produce identically-shaped, fully observed results.
+            result = build_analysis_payload(
+                requested_url=f"fixture://{fixture_id}",
+                final_url=f"fixture://{fixture_id}",
+                status_code=200,
+                html=definition.html,
+                source_method="fixture.registry",
+            )
         elif mode == "restricted_live":
             if not source_url:
                 raise ValueError("Restricted-live analyses require a source URL.")
@@ -464,164 +474,6 @@ class AnalysisRunner:
         result["schema_version"] = 1
         result["mode"] = mode
         return result
-
-    def _analyze_html(
-        self,
-        html: str,
-        fixture_id: str,
-        cancel_event: threading.Event,
-    ) -> dict[str, Any]:
-        """Parse a static HTML fixture into an analysis result dict."""
-        if cancel_event.is_set():
-            raise InterruptedError("Analysis cancelled.")
-        parser = WebsiteParser()
-        parser.feed(html)
-
-        navigation_items = [
-            {
-                "label": {
-                    "provenance": "observed",
-                    "value": item.get("label", ""),
-                    "method": "html.parser",
-                },
-                "href": {
-                    "provenance": "observed",
-                    "value": item.get("href", ""),
-                    "method": "html.parser",
-                },
-                "role": {
-                    "provenance": "observed",
-                    "value": item.get("role", "link"),
-                    "method": "html.parser",
-                },
-            }
-            for item in parser.navigation
-        ]
-
-        inspected_at = utc_now().isoformat()
-        return {
-            "schema_version": 1,
-            "mode": "fixture",
-            "source": {
-                "requested_url": {
-                    "provenance": "observed",
-                    "value": f"fixture://{fixture_id}",
-                    "method": "fixture.registry",
-                },
-                "final_url": {
-                    "provenance": "observed",
-                    "value": f"fixture://{fixture_id}",
-                    "method": "fixture.registry",
-                },
-                "status_code": {
-                    "provenance": "observed",
-                    "value": 200,
-                    "method": "fixture.registry",
-                },
-                "inspected_at": {
-                    "provenance": "observed",
-                    "value": inspected_at,
-                    "method": "fixture.registry",
-                },
-            },
-            "metadata": {
-                "title": {
-                    "provenance": "observed",
-                    "value": parser.metadata.get("title", ""),
-                    "method": "html.parser",
-                },
-                "description": {
-                    "provenance": "observed",
-                    "value": parser.metadata.get("description", ""),
-                    "method": "html.parser",
-                },
-                "language": {
-                    "provenance": "observed",
-                    "value": parser.metadata.get("language", "en"),
-                    "method": "html.parser",
-                },
-                "canonical_url": {
-                    "provenance": "observed",
-                    "value": f"fixture://{fixture_id}",
-                    "method": "fixture.registry",
-                },
-                "tags": {
-                    "provenance": "observed",
-                    "value": [],
-                    "method": "html.parser",
-                },
-            },
-            "navigation": {
-                "provenance": "observed",
-                "value": navigation_items,
-                "method": "html.parser",
-            },
-            "sections": {
-                "provenance": "unavailable",
-                "value": None,
-                "reason": "Parser not implemented",
-            },
-            "typography": {
-                "provenance": "observed",
-                "value": {
-                    "font_families": {
-                        "provenance": "observed",
-                        "value": [],
-                        "method": "none",
-                    },
-                    "font_sizes_px": {
-                        "provenance": "observed",
-                        "value": [],
-                        "method": "none",
-                    },
-                    "font_weights": {
-                        "provenance": "observed",
-                        "value": [],
-                        "method": "none",
-                    },
-                    "line_heights_px": {
-                        "provenance": "observed",
-                        "value": [],
-                        "method": "none",
-                    },
-                },
-                "method": "none",
-            },
-            "colors": {
-                "provenance": "unavailable",
-                "value": None,
-                "reason": "Parser not implemented",
-            },
-            "layout": {
-                "provenance": "unavailable",
-                "value": None,
-                "reason": "Parser not implemented",
-            },
-            "assets": {
-                "provenance": "unavailable",
-                "value": None,
-                "reason": "Parser not implemented",
-            },
-            "controls": {
-                "forms": {
-                    "provenance": "unavailable",
-                    "value": None,
-                    "reason": "Parser not implemented",
-                },
-                "buttons": {
-                    "provenance": "unavailable",
-                    "value": None,
-                    "reason": "Parser not implemented",
-                },
-            },
-            "responsive": {
-                "provenance": "unavailable",
-                "value": None,
-                "reason": "Parser not implemented",
-            },
-            "warnings": [],
-            "truncation": {"truncated": False, "limits_hit": [], "counts": {}},
-        }
 
     def _prune_finished(self) -> None:
         """Remove runs whose threads have finished from the active registry.

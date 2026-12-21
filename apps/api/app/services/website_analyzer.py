@@ -401,6 +401,7 @@ def build_analysis_payload(
     status_code: int,
     html: str,
     inspected_at: str | None = None,
+    source_method: str = _METHOD_HTTP,
 ) -> dict[str, Any]:
     """Parse an HTML document into an ``AnalysisResult``-shaped payload."""
     parser = WebsiteParser()
@@ -465,10 +466,10 @@ def build_analysis_payload(
 
     return {
         "source": {
-            "requested_url": _observed(requested_url, _METHOD_HTTP),
-            "final_url": _observed(final_url, _METHOD_HTTP),
-            "status_code": _observed(status_code, _METHOD_HTTP),
-            "inspected_at": _observed(inspected, _METHOD_HTTP),
+            "requested_url": _observed(requested_url, source_method),
+            "final_url": _observed(final_url, source_method),
+            "status_code": _observed(status_code, source_method),
+            "inspected_at": _observed(inspected, source_method),
         },
         "metadata": {
             "title": _observed(parser.metadata["title"]),

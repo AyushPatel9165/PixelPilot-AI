@@ -10,7 +10,7 @@ from app.schemas.design_manifest import (
     ManifestImportResponse,
     ManifestVersionList,
 )
-from app.services import design_manifest_service
+from app.services import design_manifest_service, design_system_service
 
 
 router = APIRouter()
@@ -19,6 +19,14 @@ ERROR_RESPONSES = {
     404: {"model": ErrorResponse, "description": "Project or manifest not found"},
     422: {"model": ErrorResponse, "description": "Invalid manifest or project ID"},
     500: {"model": ErrorResponse, "description": "Internal database or server error"},
+}
+
+GENERATE_RESPONSES = {
+    **ERROR_RESPONSES,
+    409: {
+        "model": ErrorResponse,
+        "description": "No completed analysis to generate from",
+    },
 }
 
 
@@ -83,6 +91,31 @@ def get_latest_manifest(
     session: Session = Depends(get_db),
 ) -> ManifestImportResponse:
     return design_manifest_service.get_latest_manifest(session, project_id)
+
+
+@router.post(
+    "/{project_id}/manifests/generate",
+    response_model=ManifestImportResponse,
+    responses=GENERATE_RESPONSES,
+    summary="Generate the design system from the latest analysis",
+    description=(
+        "Projects the latest completed website analysis into a versioned "
+        "design manifest using the shared import/deduplication infrastructure. "
+        "Returns 409 when no completed analysis exists yet."
+    ),
+)
+def generate_design_system(
+    project_id: UUID,
+    http_response: Response,
+    session: Session = Depends(get_db),
+) -> ManifestImportResponse:
+    response, created = design_system_service.generate_from_analysis(
+        session, project_id,
+    )
+    http_response.status_code = (
+        status.HTTP_201_CREATED if created else status.HTTP_200_OK
+    )
+    return response
 
 
 @router.get(

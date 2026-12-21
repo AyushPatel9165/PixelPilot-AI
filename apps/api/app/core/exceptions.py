@@ -39,6 +39,17 @@ class DesignManifestValidationError(Exception):
         super().__init__("The design manifest is invalid.")
 
 
+class DesignSystemRequiresAnalysisError(Exception):
+    """Raised when design-system generation has no completed analysis."""
+
+    def __init__(self, project_id: object) -> None:
+        self.project_id = project_id
+        super().__init__(
+            "Run a website analysis to completion before generating the "
+            "design system."
+        )
+
+
 def _validation_details(errors: list[dict[str, Any]]) -> list[dict[str, Any]]:
     details: list[dict[str, Any]] = []
     for error in errors:
@@ -101,6 +112,16 @@ def install_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=404,
             content={"detail": "Design manifest not found."},
+        )
+
+    @app.exception_handler(DesignSystemRequiresAnalysisError)
+    async def design_system_requires_analysis_handler(
+        request: Request,
+        exc: DesignSystemRequiresAnalysisError,
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=409,
+            content={"detail": str(exc)},
         )
 
     @app.exception_handler(RequestValidationError)
