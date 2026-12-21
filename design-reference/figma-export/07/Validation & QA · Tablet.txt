@@ -1,0 +1,32 @@
+Workspace / Validation & QA                                        
+
+ GENERATION PIPELINE                                   Passed
+                                                       Needs fix
+Validation & QA                                        Passed
+                                                       Passed
+Review checks, compare layouts, and resolve failures.  Passed
+                                                       Passed
+    Forma Finance Needs review                         Needs fix
+    92% complete
+
+   Validation checklist
+
+    48 / 50 assertions passed
+     UI consistency
+     Responsive layout
+     Form validation
+     Accessibility
+     Functional tests
+     Production build
+     Visual comparison
+
+   Visual comparison & fixes
+
+     Reference
+     Mobile · 390 px
+     Detected issue
+     Mobile header wraps unexpectedly
+     Retry policy
+     Automatic fix available
+     Apply automatic fix
+

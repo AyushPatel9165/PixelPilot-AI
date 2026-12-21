@@ -1,0 +1,54 @@
+﻿# Environment variables and secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.*.example
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+ENV/
+
+# Node
+node_modules/
+dist/
+build/
+coverage/
+.vite/
+
+# IDE and local settings
+.vscode/*
+!.vscode/extensions.json
+.claude/
+.opencode/
+
+# Logs and temporary files
+*.log
+tmp/
+temp/
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local credentials and MCP configuration
+.mcp.json
+opencode.json
+
+
+# Additional local environments and databases
+.venv*/
+**/.venv*/
+*.db
+*.sqlite
+*.sqlite3

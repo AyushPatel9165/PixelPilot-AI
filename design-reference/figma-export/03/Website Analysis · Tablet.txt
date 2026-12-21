@@ -1,0 +1,41 @@
+Workspace / Website Analysis                                   
+
+GENERATION PIPELINE
+
+Website Analysis
+
+Inspect structure, components, and responsive behavior.
+
+Orbit Commerce  In progress
+
+18% complete
+
+Reference preview
+
+        Orbit Commerce · DEMO SITE
+
+                   A BETTER WAY TO WORK
+
+        Make room for what matters.
+
+                A sample layout for testing this generation.
+
+Analysis results
+
+   Target pages
+   Home, Pricing, Contact
+
+   Components
+   Navigation, hero, CTA, form, footer
+
+   Typography & color
+   Inter · Forest, cream, ink
+
+   Layout
+
+ Flex sections + responsive grid
+
+   Breakpoints
+
+ Desktop / Tablet / Mobile
+

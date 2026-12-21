@@ -1,0 +1,41 @@
+ Agent Activity   
+
+OPERATIONS
+
+Agent Activity
+
+Follow agent execution, retries, and project events.
+
+   Execution timeline
+
+     Code generation in progress
+     Orbit Commerce · 72% complete
+
+     Figma file generated
+     Northstar Studio · 9 responsive frames
+
+     QA issue detected
+     Forma Finance · 2 checks need attention
+
+     QA validation passed
+     Atlas Workspace · 50/50 assertions passed
+
+      All events 
+
+   Current task
+
+     Project
+     Orbit Commerce
+
+     Stage
+     Code generation
+
+     Status
+     In progress
+
+     Logs
+     Assets compiled · writing API route
+
+     Errors & retries
+     No current errors · automatic retries enabled
+

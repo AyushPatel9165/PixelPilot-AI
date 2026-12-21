@@ -1,0 +1,33 @@
+            PixelPilot AI  Workspace / Website Analysis                                                                    
+
+WORKSPACE                  GENERATION PIPELINE
+
+    Dashboard              Website Analysis
+    New Project
+                           Inspect structure, components, and responsive behavior.
+GENERATION PIPELINE
+                           Orbit Commerce  In progress
+    Website Analysis
+    Design System          18% complete
+    Figma Generation
+    Code Generation        Reference preview                                        Analysis results
+    Validation & QA
+    Live Preview                  Orbit Commerce · DEMO SITE                           Target pages
+
+OPERATIONS                                   A BETTER WAY TO WORK                    Home, Pricing, Contact
+
+    Agent Activity            Make room for what matters.                              Components
+    Export & Delivery
+                                  A sample layout for testing this generation.       Navigation, hero, CTA, form, footer
+     Agent online
+                                                                                       Typography & color
+Alex Morgan
+Personal workspace                                                                   Inter · Forest, cream, ink
+
+                                                                                     Layout
+                                                                                     Flex sections + responsive grid
+
+                                                                                       Breakpoints
+
+                                                                                     Desktop / Tablet / Mobile
+

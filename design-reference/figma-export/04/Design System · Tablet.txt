@@ -1,0 +1,29 @@
+Workspace / Design System                        
+
+GENERATION PIPELINE
+
+Design System
+
+Review project tokens and reusable components.
+
+  Orbit Commerce In progress
+  36% complete
+
+ Generated project library
+
+  Separate from PixelPilot's product UI.
+         Forest #263e35
+         Cream #eee9df
+         Ink #242b25
+
+ Variables & components
+
+   Themes
+   Light and Dark
+   Typography
+   Inter · Display / Heading / Body
+   Spacing
+   4 / 8 / 12 / 16 / 24 / 32 / 48 px
+   Reusable library
+   Button / Field / Navigation / Card
+

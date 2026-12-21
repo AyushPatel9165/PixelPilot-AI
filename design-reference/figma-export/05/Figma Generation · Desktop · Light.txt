@@ -1,0 +1,26 @@
+            PixelPilot AI  Workspace / Figma Generation                                                                                                                                                                                                                                 
+
+WORKSPACE                  GENERATION PIPELINE                                    Editable output
+
+    Dashboard              Figma Generation                                        Auto Layout
+    New Project                                                                    Nested sections and responsive stacks
+                           Inspect editable design output and responsive frames.
+GENERATION PIPELINE                                                                  Variants
+                           Orbit Commerce  In progress
+    Website Analysis                                                               Buttons, fields, , navigation cards
+    Design System          54% complete                                            Output status
+    Figma Generation                                                               Sample metadata only
+    Code Generation        Pages & frames                                           Open Figma 
+    Validation & QA
+    Live Preview           9 responsive frames
+                              Home
+OPERATIONS                    Desktop / Tablet / Mobile
+
+    Agent Activity            Pricing
+    Export & Delivery         Desktop / Tablet / Mobile
+
+     Agent online             Contact
+                              Desktop / Tablet / Mobile
+Alex Morgan
+Personal workspace
+

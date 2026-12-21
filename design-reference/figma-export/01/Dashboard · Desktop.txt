@@ -1,0 +1,50 @@
+            PixelPilot AI  Workspace / Dashboard                                                                                                                                   
+
+WORKSPACE                   MISSION CONTROL
+
+    Dashboard              Welcome back, Alex.
+    New Project
+                           Turn any website reference into an editable Figma design and a full-stack application.
+GENERATION PIPELINE            + New Project 
+
+    Website Analysis       Total projects                          Completed generations                           Active agent tasks  QA success rate
+    Design System
+    Figma Generation       24                                      21                                              3                   99.1%
+    Code Generation
+    Validation & QA        12 started this week                    88% of projects                                 1 needs attention   1,090 checks passed
+    Live Preview
+                           Generation overview                                                                                         Agent activity
+OPERATIONS                 Project activity across your workspace                                                                      Latest updates from your pipeline
+
+    Agent Activity            Last 30 days                                                                                                Code generation in progress
+    Export & Delivery
+                                                                                                                                         Orbit Commerce · 72% complete
+     Agent online
+                                                                                                                                         Figma file generated
+Alex Morgan                                                                                                                              Northstar Studio · 9 responsive frames
+Personal workspace
+                                                                                                                                         QA issue detected
+                                                                                                                                         Forma Finance · 2 checks need attention
+
+                                                                                                                                           View activity log 
+
+                           Projects created · Completed
+
+                           Recent projects
+
+                           Pick up where you left off
+                              Orbit Commerce
+
+                             In progress · 72% · Today
+
+                             Northstar Studio
+                             Completed · 100% · Today
+
+                              Forma Finance
+
+                             Needs review · 92% · Today
+
+                              Atlas Workspace
+
+                             Completed · 100% · Today
+

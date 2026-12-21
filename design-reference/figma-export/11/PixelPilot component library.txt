@@ -1,0 +1,14 @@
+PixelPilot UI foundations
+
+Product UI · Editable components, theme variables and shared type styles
+
+    New Project New Project New Project New Project
+
+In progress   In progress  In progress   In progress In progress
+
+Website Analysis Website Analysis
+
+Enter reference Enter reference
+
+canvas panel  raised       ink   signal  positive violet                  warning danger
+

@@ -1,0 +1,34 @@
+ Export & Delivery                       
+
+OPERATIONS
+
+Export & Delivery
+
+Review and download the available demo
+deliverables.
+
+   Northstar Studio Completed
+
+   100% complete
+
+   Delivery bundle
+
+     Project
+     Northstar Studio
+     Generation summary
+     Completed simulation · 9 frames
+     QA report
+     42 / 50 assertions passed
+     Figma file
+     No generated file connected
+
+      Open Figma 
+
+   Download artifacts
+
+       Sample source
+
+       QA report
+
+       Generation summary
+

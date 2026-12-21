@@ -1,0 +1,27 @@
+            PixelPilot AI  Workspace / Validation & QA                                                                           
+
+WORKSPACE                  GENERATION PIPELINE
+
+    Dashboard              Validation & QA
+    New Project
+                           Review checks, compare layouts, and resolve failures.
+GENERATION PIPELINE
+                           Forma Finance  Needs review
+    Website Analysis
+    Design System          92% complete
+    Figma Generation
+    Code Generation        Validation checklist                                   Passed     Visual comparison & fixes
+    Validation & QA                                                               Needs fix
+    Live Preview           48 / 50 assertions passed                              Passed        Reference
+                              UI consistency                                      Passed
+OPERATIONS                                                                        Passed      Mobile · 390 px
+                              Responsive layout                                   Passed
+    Agent Activity                                                                Needs fix   Detected issue
+    Export & Delivery       Form validation                                                   Mobile header wraps unexpectedly
+                            Accessibility
+     Agent online           Functional tests                                                    Retry policy
+                            Production build
+Alex Morgan                 Visual comparison                                                 Automatic fix available
+Personal workspace
+                                                                                               Apply automatic fix
+

@@ -1,0 +1,82 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  font-family: Inter, system-ui, sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+
+  --pp-canvas: #f4f5f8;
+  --pp-sidebar: #edf0f5;
+  --pp-surface: #ffffff;
+  --pp-surface-raised: #fdfdff;
+  --pp-border: #ccd3df;
+  --pp-foreground: #242e40;
+  --pp-muted: #45536a;
+  --pp-primary: #4549a8;
+  --pp-primary-hover: #4145a2;
+  --pp-primary-subtle: #dde2f8;
+  --pp-success: #175b43;
+
+  --pp-space-1: 4px;
+  --pp-space-2: 8px;
+  --pp-space-3: 12px;
+  --pp-space-4: 16px;
+  --pp-space-5: 20px;
+  --pp-space-6: 24px;
+}
+
+:root.dark {
+  color-scheme: dark;
+
+  --pp-canvas: #10131b;
+  --pp-sidebar: #151a25;
+  --pp-surface: #181d28;
+  --pp-surface-raised: #232a38;
+  --pp-border: #323a4a;
+  --pp-foreground: #f0f2f7;
+  --pp-muted: #afb9cd;
+  --pp-primary: #b8bcff;
+  --pp-primary-hover: #c9ccff;
+  --pp-primary-subtle: #2c3155;
+  --pp-success: #a4dcc1;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  min-height: 100vh;
+  background: var(--pp-canvas);
+  color: var(--pp-foreground);
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button {
+  font: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--pp-primary);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--pp-primary-subtle);
+}

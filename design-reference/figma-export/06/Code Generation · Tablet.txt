@@ -1,0 +1,37 @@
+Workspace / Code Generation                                 
+
+ GENERATION PIPELINE
+
+Code Generation
+
+ Review generated application files and build status.
+
+       Orbit Commerce In progress
+
+       72% complete
+
+     Build & application stack
+
+         Frontend
+         Next.js · responsive pages
+         Backend & API
+         GET /api/health
+         Database schema
+         PostgreSQL · contacts
+         Build status
+         In progress · simulated
+
+     Files & code preview
+
+         Selected file
+         app/page.tsx
+         API
+         app/api/health/route.ts
+         Database
+         db/schema.sql
+       export default function Home() {
+
+         return <main>Make room for what matters.</main>
+
+       }
+

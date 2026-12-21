@@ -1,0 +1,29 @@
+            PixelPilot AI  Workspace / Live Preview                              
+
+WORKSPACE                  GENERATION PIPELINE
+
+    Dashboard              Live Preview
+    New Project
+                           Test a sample app at different breakpoints.
+GENERATION PIPELINE
+                           Orbit Commerce  In progress
+    Website Analysis
+    Design System          72% complete
+    Figma Generation
+    Code Generation        Application sandbox
+    Validation & QA
+    Live Preview           Sample UI only. Tests stay in this browser session.
+                               Desktop / Tablet / Mobile
+OPERATIONS
+                                  Orbit Commerce · DEMO SITE
+    Agent Activity
+    Export & Delivery                        A BETTER WAY TO WORK
+
+     Agent online             Make room for what matters.
+
+Alex Morgan                       A sample layout for testing this generation.
+Personal workspace
+                                       Test email address
+
+                                 Test signup
+

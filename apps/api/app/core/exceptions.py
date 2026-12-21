@@ -1,0 +1,150 @@
+import logging
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import ValidationError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+
+logger = logging.getLogger("pixelpilot_api")
+
+
+class ProjectNotFoundError(Exception):
+    def __init__(self, project_id: object) -> None:
+        self.project_id = project_id
+        super().__init__(f"Project {project_id} was not found.")
+
+
+class ProjectPayloadValidationError(Exception):
+    def __init__(self, errors: list[dict[str, Any]]) -> None:
+        self.errors = errors
+        super().__init__("The updated project is invalid.")
+
+
+class DesignManifestNotFoundError(Exception):
+    def __init__(
+        self,
+        project_id: object,
+        manifest_id: object | None = None,
+    ) -> None:
+        self.project_id = project_id
+        self.manifest_id = manifest_id
+        super().__init__("The design manifest was not found.")
+
+
+class DesignManifestValidationError(Exception):
+    def __init__(self, errors: list[dict[str, Any]]) -> None:
+        self.errors = errors
+        super().__init__("The design manifest is invalid.")
+
+
+def _validation_details(errors: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    details: list[dict[str, Any]] = []
+    for error in errors:
+        location = [
+            part if isinstance(part, (str, int)) else str(part)
+            for part in error.get("loc", ())
+        ]
+        details.append(
+            {
+                "loc": location,
+                "msg": str(error.get("msg", "Invalid value.")),
+                "type": str(error.get("type", "value_error")),
+            },
+        )
+    return details
+
+
+def install_exception_handlers(app: FastAPI) -> None:
+    @app.exception_handler(ProjectNotFoundError)
+    async def project_not_found_handler(
+        request: Request,
+        exc: ProjectNotFoundError,
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=404,
+            content={"detail": "Project not found."},
+        )
+
+    @app.exception_handler(ProjectPayloadValidationError)
+    async def project_payload_validation_handler(
+        request: Request,
+        exc: ProjectPayloadValidationError,
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "detail": "Updated project data is invalid.",
+                "errors": _validation_details(exc.errors),
+            },
+        )
+
+    @app.exception_handler(DesignManifestValidationError)
+    async def design_manifest_validation_handler(
+        request: Request,
+        exc: DesignManifestValidationError,
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "detail": "Design manifest data is invalid.",
+                "errors": _validation_details(exc.errors),
+            },
+        )
+
+    @app.exception_handler(DesignManifestNotFoundError)
+    async def design_manifest_not_found_handler(
+        request: Request,
+        exc: DesignManifestNotFoundError,
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=404,
+            content={"detail": "Design manifest not found."},
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def request_validation_handler(
+        request: Request,
+        exc: RequestValidationError,
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "detail": "Request validation failed.",
+                "errors": _validation_details(exc.errors()),
+            },
+        )
+
+    @app.exception_handler(IntegrityError)
+    async def integrity_error_handler(
+        request: Request,
+        exc: IntegrityError,
+    ) -> JSONResponse:
+        logger.warning("Database integrity conflict on %s", request.url.path)
+        return JSONResponse(
+            status_code=409,
+            content={"detail": "The request conflicts with existing data."},
+        )
+
+    @app.exception_handler(SQLAlchemyError)
+    async def database_error_handler(
+        request: Request,
+        exc: SQLAlchemyError,
+    ) -> JSONResponse:
+        logger.exception("Database operation failed on %s", request.url.path)
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "A database error occurred."},
+        )
+
+    @app.exception_handler(Exception)
+    async def unexpected_error_handler(
+        request: Request,
+        exc: Exception,
+    ) -> JSONResponse:
+        logger.exception("Unhandled server error on %s", request.url.path)
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "An unexpected server error occurred."},
+        )

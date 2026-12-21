@@ -1,0 +1,34 @@
+ Figma Generation                               
+
+GENERATION PIPELINE
+
+Figma Generation
+
+Inspect editable design output and responsive
+frames.
+
+   Orbit Commerce In progress
+
+   54% complete
+
+  Pages & frames
+
+   9 responsive frames
+     Home
+     Desktop / Tablet / Mobile
+     Pricing
+     Desktop / Tablet / Mobile
+     Contact
+     Desktop / Tablet / Mobile
+
+  Editable output
+
+     Auto Layout
+     Nested sections and responsive stacks
+     Variants
+     Buttons, fields, navigation, cards
+     Output status
+     Sample metadata only
+
+     Open Figma 
+

@@ -1,0 +1,39 @@
+ New Project   
+
+WORKSPACE
+
+Create new project
+
+Configure a reference and launch a new generation.
+
+    01 / Project reference
+
+     URL / Name / Screenshot / Figma
+     Website URL
+
+         https://example.com
+     Project name
+
+         e.g. Orbit Commerce
+     Target pages
+
+         Home, Pricing, Contact
+
+    02 / Pages & breakpoints
+
+     Desktop 1440 · Tablet 768 · Mobile 390
+
+    03 / Generation settings
+
+        Frontend framework
+        Next.js
+
+        Backend technology
+        PostgreSQL
+
+        QA
+
+     Automatically retry failed checks
+
+      Start generation 
+

@@ -1,0 +1,26 @@
+            PixelPilot AI  Workspace / Agent Activity                                                                                                                                                                                                                                    
+
+WORKSPACE                    OPERATIONS                                            Current task
+
+    Dashboard              Agent Activity                                             Project
+    New Project                                                                       Orbit Commerce
+                             Follow agent execution, retries, and project events.     Stage
+GENERATION PIPELINE                                                                   Code generation
+                                   Execution timeline                                 Status
+    Website Analysis
+    Design System                       Code generation in progress                 In progress
+    Figma Generation                    Orbit Commerce · 72% complete
+    Code Generation                     Figma file generated                          Logs
+    Validation & QA                     Northstar Studio · 9 responsive frames
+    Live Preview                        QA issue detected                           Assets compiled · writing API route
+                                        Forma Finance · 2 checks need attention
+OPERATIONS                              QA validation passed                          Errors & retries
+                                                                                      No current errors · automatic retries enabled
+    Agent Activity               Atlas Workspace · 50/50 assertions passed
+    Export & Delivery             All events 
+
+     Agent online
+
+Alex Morgan
+Personal workspace
+

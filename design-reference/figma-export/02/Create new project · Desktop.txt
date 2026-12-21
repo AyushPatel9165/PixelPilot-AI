@@ -1,0 +1,26 @@
+            PixelPilot AI  Workspace / New Project                                                                      
+
+WORKSPACE                    WORKSPACE                                           03 / Generation settings
+
+    Dashboard              Create new project                                       Frontend framework
+    New Project
+                             Configure a reference and launch a new generation.   Next.js
+GENERATION PIPELINE
+                                   01 / Project reference                         Backend technology
+    Website Analysis                                                              Q PostgreS L
+    Design System                    URL / Name / Screenshot / Figma
+    Figma Generation                 Website URL                                    QA
+    Code Generation
+    Validation & QA                       https://example.com                     A y utomaticall retry failed checks
+    Live Preview                     Project name
+                                                                                  Start generation 
+OPERATIONS                                e.g. Orbit Commerce
+                                     Target pages
+    Agent Activity
+    Export & Delivery           Home, , Pricing Contact
+
+     Agent online             02 / Pages & breakpoints
+
+Alex Morgan                   Desktop 1440 · Tablet 768 · Mobile 390
+Personal workspace
+

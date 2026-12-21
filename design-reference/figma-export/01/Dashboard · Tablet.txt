@@ -1,0 +1,59 @@
+ Workspace / Dashboard                                                            
+
+
+
+
+
+   MISSION CONTROL
+
+Welcome back, <>
+
+Alex.  Turn any website reference into an editable Figma
+  design and a full-stack application.
+
+  + New Project 
+
+
+
+  Total projects                                          Completed generations
+
+  24                                                      21
+
+  12 started this week                                    88% of projects
+
+  Active agent tasks                                      QA success rate
+
+  3                                                       99.1%
+
+  1 needs attention                                       1,090 checks passed
+
+  Generation overview
+
+  Project activity across your workspace
+   Last 30 days 
+
+  Projects created · Completed
+
+  Agent activity
+
+  Latest updates from your pipeline
+   Code generation in progress
+   Orbit Commerce · 72% complete
+   Figma file generated
+   Northstar Studio · 9 responsive frames
+   QA issue detected
+   Forma Finance · 2 checks need attention
+   View activity log 
+
+  Recent projects
+
+  Pick up where you left off
+   Orbit Commerce
+   In progress · 72% · Today
+   Northstar Studio
+   Completed · 100% · Today
+   Forma Finance
+   Needs review · 92% · Today
+   Atlas Workspace
+   Completed · 100% · Today
+

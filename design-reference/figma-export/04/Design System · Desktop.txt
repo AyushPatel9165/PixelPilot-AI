@@ -1,0 +1,29 @@
+            PixelPilot AI  Workspace / Design System                                                             
+
+WORKSPACE                  GENERATION PIPELINE
+
+    Dashboard              Design System
+    New Project
+                           Review project tokens and reusable components.
+GENERATION PIPELINE
+                           Orbit Commerce  In progress
+    Website Analysis
+    Design System          36% complete
+    Figma Generation
+    Code Generation        Generated project library                       Variables & components
+    Validation & QA
+    Live Preview           Separate from PixelPilot's product UI.             Themes
+                                                  Forest #263e35
+OPERATIONS                                        Cream #eee9df             Light and Dark
+
+    Agent Activity                   Ink #242b25                              Typography
+    Export & Delivery
+                                                                            Inter · Display / Heading / Body
+     Agent online
+                                                                              Spacing
+Alex Morgan
+Personal workspace                                                          4 / 8 / 12 / 16 / 24 / 32 / 48 px
+
+                                                                            Reusable library
+                                                                            Button / Field / Navigation / Card
+
