@@ -46,6 +46,34 @@ class GenerationRunNotFoundError(Exception):
         super().__init__("The generation run was not found.")
 
 
+class QaRequiresGenerationError(Exception):
+    """Raised when QA is requested without a completed code-generation run."""
+
+    def __init__(self, project_id: object, detail: str | None = None) -> None:
+        self.project_id = project_id
+        requirement = detail or "completed code generation"
+        super().__init__(
+            f"Validation & QA requires {requirement}."
+        )
+
+
+class QANotFoundError(Exception):
+    """Raised when a QA run cannot be located for the project."""
+
+    def __init__(self, project_id: object, run_id: object) -> None:
+        self.project_id = project_id
+        self.run_id = run_id
+        super().__init__("The QA run was not found.")
+
+
+class QaConflictError(Exception):
+    """Raised when a QA run is already active for the project."""
+
+    def __init__(self, project_id: object) -> None:
+        self.project_id = project_id
+        super().__init__("A QA run is already in progress for this project.")
+
+
 class DesignSystemRequiresAnalysisError(Exception):
     """Raised when design-system generation has no completed analysis."""
 
@@ -110,6 +138,27 @@ def install_exception_handlers(app: FastAPI) -> None:
                 "errors": _validation_details(exc.errors),
             },
         )
+
+    @app.exception_handler(QANotFoundError)
+    async def qa_not_found_handler(
+        request: Request,
+        exc: QANotFoundError,
+    ) -> JSONResponse:
+        return JSONResponse(status_code=404, content={"detail": "QA run not found."})
+
+    @app.exception_handler(QaRequiresGenerationError)
+    async def qa_requires_generation_handler(
+        request: Request,
+        exc: QaRequiresGenerationError,
+    ) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+    @app.exception_handler(QaConflictError)
+    async def qa_conflict_handler(
+        request: Request,
+        exc: QaConflictError,
+    ) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
 
     @app.exception_handler(DesignManifestNotFoundError)
     async def design_manifest_not_found_handler(

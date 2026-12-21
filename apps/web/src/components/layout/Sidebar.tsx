@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   Palette,
   Search,
+  ShieldCheck,
   Sparkles,
 } from 'lucide-react'
 
@@ -35,6 +36,7 @@ export function Sidebar({ mobile = false, onNavigate }: SidebarProps) {
           { label: 'Design system', to: `/projects/${encodeURIComponent(projectId)}/design-system`, icon: Palette },
           { label: 'Figma generation', to: `/projects/${encodeURIComponent(projectId)}/figma`, icon: Figma },
           { label: 'Code generation', to: `/projects/${encodeURIComponent(projectId)}/code`, icon: Code2 },
+          { label: 'Validation & QA', to: `/projects/${encodeURIComponent(projectId)}/qa`, icon: ShieldCheck },
         ]
       : []),
   ]

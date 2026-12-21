@@ -4,6 +4,7 @@ import {
   Figma,
   Palette,
   Search,
+  ShieldCheck,
 } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 
@@ -22,7 +23,11 @@ export function ProjectWorkflowNav({ projectId }: ProjectWorkflowNavProps) {
         ? 'design-system'
         : pathname.endsWith('/figma')
           ? 'figma'
-          : 'code'
+          : pathname.endsWith('/qa')
+            ? 'qa'
+            : pathname.endsWith('/code')
+              ? 'code'
+              : 'code'
 
   const links = [
     { id: 'project', label: 'Project', to: projectPath, icon: FolderKanban },
@@ -30,6 +35,7 @@ export function ProjectWorkflowNav({ projectId }: ProjectWorkflowNavProps) {
     { id: 'design-system', label: 'Design System', to: `${projectPath}/design-system`, icon: Palette },
     { id: 'figma', label: 'Figma Generation', to: `${projectPath}/figma`, icon: Figma },
     { id: 'code', label: 'Code Generation', to: `${projectPath}/code`, icon: Code2 },
+    { id: 'qa', label: 'Validation & QA', to: `${projectPath}/qa`, icon: ShieldCheck },
   ]
 
   return (

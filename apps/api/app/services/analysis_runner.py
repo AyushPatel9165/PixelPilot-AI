@@ -28,7 +28,7 @@ import threading
 import uuid
 from typing import Any, Optional
 
-from app.db.database import Database
+from app.db.database import Database, utc_now
 from app.models.analysis import Analysis
 from app.models.project import Project
 from app.schemas.analysis import AnalysisResult
@@ -163,18 +163,42 @@ class AnalysisRunner:
             entry["cancel"].set()
 
         with self._database.session_factory() as session:
-            analysis = AnalysisService.get_analysis(session, analysis_id)
-            if analysis is None:
-                return False
-            if analysis.status == "queued":
-                AnalysisService.update_analysis_status(
-                    session, analysis_id, "cancelled", progress=analysis.progress
+            # Single atomic statement — no read snapshot is held across the
+            # write, so it cannot deadlock against the worker thread's commits.
+            from sqlalchemy import case, update as sa_update
+
+            from app.models.analysis import Analysis as AnalysisModel
+
+            now = utc_now()
+            result = session.execute(
+                sa_update(AnalysisModel)
+                .where(
+                    AnalysisModel.id == analysis_id,
+                    AnalysisModel.status.in_(("queued", "running")),
                 )
-            elif analysis.status == "running":
-                AnalysisService.update_analysis_status(
-                    session, analysis_id, "cancelling", progress=analysis.progress
+                .values(
+                    status=case(
+                        (AnalysisModel.status == "queued", "cancelled"),
+                        else_="cancelling",
+                    ),
+                    progress=AnalysisModel.progress,
+                    updated_at=now,
+                    finished_at=case(
+                        (AnalysisModel.status == "queued", now),
+                        else_=None,
+                    ),
                 )
+            )
             session.commit()
+            if result.rowcount == 0:
+                # State changed concurrently (finished or already cancelling).
+                analysis = AnalysisService.get_analysis(session, analysis_id)
+                if analysis is None or analysis.status in (
+                    "completed",
+                    "failed",
+                    "cancelled",
+                ):
+                    return False
         return True
 
     def list_active(self) -> list[dict[str, Any]]:

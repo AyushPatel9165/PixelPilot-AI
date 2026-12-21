@@ -174,19 +174,21 @@ def cancel_analysis(
             status_code=409,
             detail=f"The analysis already finished with status {analysis.status!r}.",
         )
+    captured_status = analysis.status
+    captured_progress = analysis.progress
+
+    # Release the read snapshot before any write: holding it across the
+    # runner call can deadlock against the worker thread's commits (SQLite
+    # read-then-write upgrade).
+    session.rollback()
 
     requested = runner.cancel(analysis_id)
     if not requested:
         # No live thread owns this run (stale record after a restart).
         # Honour the cancellation directly for states that allow it.
-        if analysis.status == "queued":
+        if captured_status in ("queued", "cancelling"):
             AnalysisService.update_analysis_status(
-                session, analysis_id, "cancelled", progress=analysis.progress
-            )
-            session.commit()
-        elif analysis.status == "cancelling":
-            AnalysisService.update_analysis_status(
-                session, analysis_id, "cancelled", progress=analysis.progress
+                session, analysis_id, "cancelled", progress=captured_progress
             )
             session.commit()
         else:

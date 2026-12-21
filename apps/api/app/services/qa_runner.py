@@ -1,0 +1,781 @@
+"""Background QA execution for generated applications.
+
+Implements Screen 7 (Validation & QA): structural, configuration, CSS token,
+route, secret, dependency, type-check and build checks, plus skipped browser
+checks that record *why* they were skipped (honest skip, never a fake pass).
+
+Auto-fix is a controlled cycle: only registered deterministic fixes run, the
+attempt count is capped at MAX_FIX_ATTEMPTS, and every attempt is recorded on
+the run (fixes_applied) — unlimited loops are impossible by construction.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import threading
+from pathlib import Path
+from typing import Any, Callable
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.exceptions import (
+    GenerationRunNotFoundError,
+    ProjectNotFoundError,
+    QaConflictError,
+    QaRequiresGenerationError,
+)
+from app.db.database import Database, utc_now
+from app.models.generation import GenerationRun
+from app.models.project import Project
+from app.models.qa import QARun
+from app.schemas.qa import QARunRead
+from app.services import code_generator
+from app.services.design_manifest_service import get_latest_manifest
+
+MAX_FIX_ATTEMPTS = 2
+TIMEOUT_INSTALL_SECONDS = 300
+TIMEOUT_TYPECHECK_SECONDS = 180
+TIMEOUT_BUILD_SECONDS = 240
+
+# Checks that browser automation would cover — skipped with an honest reason
+# until a browser dependency is approved (never reported as passing).
+BROWSER_CHECKS: list[tuple[str, str]] = [
+    ("browser_console", "Browser console error detection"),
+    ("browser_network", "Browser network request validation"),
+    ("browser_responsive", "Responsive viewport smoke checks (1440/768/390)"),
+    ("browser_ui_compare", "UI comparison against design reference"),
+]
+
+_SECRET_PATTERNS = [
+    re.compile(r"AKIA[0-9A-Z]{16}"),
+    re.compile(r"ghp_[A-Za-z0-9]{36}"),
+    re.compile(r"sk-[A-Za-z0-9]{20,}"),
+    re.compile(r"-----BEGIN (RSA |EC )?PRIVATE KEY-----"),
+]
+
+NODE_AVAILABLE = shutil.which("npm") is not None and shutil.which("npx") is not None
+
+
+def _run_command(
+    args: list[str], cwd: Path, timeout: int
+) -> tuple[bool, str]:
+    """Run a subprocess, returning (ok, tail-of-output)."""
+    try:
+        proc = subprocess.run(
+            args,
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return False, f"Command timed out after {timeout}s: {' '.join(args)}"
+    except OSError as exc:
+        return False, f"Could not run {' '.join(args)}: {exc}"
+    output = ((proc.stdout or "") + (proc.stderr or "")).strip()
+    if len(output) > 4000:
+        output = output[-4000:]
+    return proc.returncode == 0, output
+
+
+def _check(
+    check_id: str,
+    name: str,
+    status: str,
+    message: str,
+    started: float,
+    details: str | None = None,
+    suggestion: str | None = None,
+) -> dict[str, Any]:
+    import time
+
+    return {
+        "id": check_id,
+        "name": name,
+        "status": status,
+        "message": message[:2000],
+        "details": (details or None) and details[:4000],
+        "suggestion": suggestion,
+        "duration_ms": max(0, int((time.time() - started) * 1000)),
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Individual checks
+# --------------------------------------------------------------------------- #
+
+def _check_structure(root: Path, generation: GenerationRun) -> dict[str, Any]:
+    import time
+
+    started = time.time()
+    expected = generation.files or []
+    if not expected:
+        expected = [
+            "package.json",
+            "index.html",
+            "src/main.tsx",
+            "src/App.tsx",
+            "src/index.css",
+        ]
+    missing = [f for f in expected if not (root / f).exists()]
+    if missing:
+        return _check(
+            "structure",
+            "Required files present",
+            "failed",
+            f"{len(missing)} generated file(s) missing from disk",
+            started,
+            details="\n".join(missing[:50]),
+            suggestion=(
+                "Regenerate the application from the design manifest "
+                "(QA auto-fix attempts this automatically)."
+            ),
+        )
+    return _check(
+        "structure",
+        "Required files present",
+        "passed",
+        f"All {len(expected)} generated files are present",
+        started,
+    )
+
+
+def _check_package_json(root: Path) -> dict[str, Any]:
+    import time
+
+    started = time.time()
+    path = root / "package.json"
+    if not path.exists():
+        return _check(
+            "package_json",
+            "Package manifest valid",
+            "failed",
+            "package.json is missing",
+            started,
+            suggestion="Regenerate the application (QA auto-fix can restore it).",
+        )
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return _check(
+            "package_json",
+            "Package manifest valid",
+            "failed",
+            f"package.json is not valid JSON: {exc}",
+            started,
+            suggestion="Regenerate the application (QA auto-fix can restore it).",
+        )
+    problems: list[str] = []
+    scripts = data.get("scripts") or {}
+    for required in ("dev", "build"):
+        if required not in scripts:
+            problems.append(f"missing script: {required}")
+    deps = data.get("dependencies") or {}
+    for required in ("react", "react-dom"):
+        if required not in deps:
+            problems.append(f"missing dependency: {required}")
+    if problems:
+        return _check(
+            "package_json",
+            "Package manifest valid",
+            "failed",
+            "; ".join(problems),
+            started,
+            suggestion="Regenerate the application (QA auto-fix can restore it).",
+        )
+    return _check(
+        "package_json",
+        "Package manifest valid",
+        "passed",
+        "Scripts and runtime dependencies are present",
+        started,
+    )
+
+
+def _check_css_tokens(root: Path) -> dict[str, Any]:
+    import time
+
+    started = time.time()
+    css_path = root / "src" / "index.css"
+    if not css_path.exists():
+        return _check(
+            "css_tokens",
+            "Design tokens wired into CSS",
+            "failed",
+            "src/index.css is missing",
+            started,
+            suggestion="Regenerate the application (QA auto-fix can restore it).",
+        )
+    css = css_path.read_text(encoding="utf-8")
+    required = ["--pp-color-background", "--pp-color-text", "--pp-color-brand"]
+    missing = [token for token in required if token not in css]
+    if missing:
+        return _check(
+            "css_tokens",
+            "Design tokens wired into CSS",
+            "failed",
+            f"Missing CSS custom properties: {', '.join(missing)}",
+            started,
+            suggestion="Regenerate src/index.css from the design manifest (auto-fix).",
+        )
+    return _check(
+        "css_tokens",
+        "Design tokens wired into CSS",
+        "passed",
+        "Background, text and brand tokens are defined",
+        started,
+    )
+
+
+def _check_routes(root: Path) -> dict[str, Any]:
+    import time
+
+    started = time.time()
+    app_path = root / "src" / "App.tsx"
+    if not app_path.exists():
+        return _check(
+            "routes",
+            "Router references existing pages",
+            "failed",
+            "src/App.tsx is missing",
+            started,
+            suggestion="Regenerate the application (QA auto-fix can restore it).",
+        )
+    source = app_path.read_text(encoding="utf-8")
+    imports = re.findall(r"from\s+'(\./pages/[^']+)'", source)
+    if not imports:
+        return _check(
+            "routes",
+            "Router references existing pages",
+            "failed",
+            "No page imports found in src/App.tsx",
+            started,
+            suggestion="Regenerate the application (QA auto-fix can restore it).",
+        )
+    missing = [
+        imp for imp in imports if not (root / "src" / (imp.removeprefix("./") + ".tsx")).exists()
+        and not (root / "src" / imp.removeprefix("./")).exists()
+    ]
+    if missing:
+        return _check(
+            "routes",
+            "Router references existing pages",
+            "failed",
+            f"{len(missing)} imported page module(s) not found",
+            started,
+            details="\n".join(missing),
+            suggestion="Regenerate the application (QA auto-fix can restore it).",
+        )
+    return _check(
+        "routes",
+        "Router references existing pages",
+        "passed",
+        f"All {len(imports)} page imports resolve to files on disk",
+        started,
+    )
+
+
+def _check_readme(root: Path) -> dict[str, Any]:
+    import time
+
+    started = time.time()
+    path = root / "README.md"
+    if not path.exists():
+        return _check(
+            "readme",
+            "README with instructions and disclosures",
+            "failed",
+            "README.md is missing",
+            started,
+            suggestion="Regenerate the application (QA auto-fix can restore it).",
+        )
+    text = path.read_text(encoding="utf-8")
+    problems = []
+    if "npm run build" not in text:
+        problems.append("build instructions missing")
+    if "Fallback disclosure" not in text:
+        problems.append("fallback disclosure section missing")
+    if problems:
+        return _check(
+            "readme",
+            "README with instructions and disclosures",
+            "failed",
+            "; ".join(problems),
+            started,
+            suggestion="Regenerate the application (QA auto-fix can restore it).",
+        )
+    return _check(
+        "readme",
+        "README with instructions and disclosures",
+        "passed",
+        "Run instructions and fallback disclosure are present",
+        started,
+    )
+
+
+def _check_secrets(root: Path) -> dict[str, Any]:
+    import time
+
+    started = time.time()
+    hits: list[str] = []
+    for path in root.rglob("*"):
+        if not path.is_file():
+            continue
+        if "node_modules" in path.parts or "dist" in path.parts:
+            continue
+        if path.suffix not in {".ts", ".tsx", ".js", ".jsx", ".json", ".md", ".html", ".css", ""}:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for pattern in _SECRET_PATTERNS:
+            if pattern.search(text):
+                hits.append(f"{path.relative_to(root)}: {pattern.pattern}")
+    if hits:
+        return _check(
+            "secrets",
+            "No embedded secrets",
+            "failed",
+            f"{len(hits)} potential secret(s) found in generated sources",
+            started,
+            details="\n".join(hits[:20]),
+            suggestion="Remove the flagged values and rotate the exposed credentials.",
+        )
+    return _check(
+        "secrets",
+        "No embedded secrets",
+        "passed",
+        "No credential patterns detected in generated sources",
+        started,
+    )
+
+
+def _check_dependencies(root: Path) -> dict[str, Any]:
+    import time
+
+    started = time.time()
+    if not NODE_AVAILABLE:
+        return _check(
+            "dependencies",
+            "Dependencies installed",
+            "skipped",
+            "Node.js toolchain (npm) not available in this environment",
+            started,
+            suggestion="Install Node.js to enable dependency, type-check and build checks.",
+        )
+    if (root / "node_modules").exists():
+        return _check(
+            "dependencies",
+            "Dependencies installed",
+            "passed",
+            "node_modules already present",
+            started,
+        )
+    ok, output = _run_command(
+        ["npm", "install", "--no-audit", "--no-fund"],
+        root,
+        TIMEOUT_INSTALL_SECONDS,
+    )
+    if ok:
+        return _check(
+            "dependencies",
+            "Dependencies installed",
+            "passed",
+            "npm install completed successfully",
+            started,
+        )
+    return _check(
+        "dependencies",
+        "Dependencies installed",
+        "failed",
+        "npm install failed",
+        started,
+        details=output,
+        suggestion="Check network access and the generated package.json, then re-run QA.",
+    )
+
+
+def _check_typecheck(root: Path) -> dict[str, Any]:
+    import time
+
+    started = time.time()
+    if not NODE_AVAILABLE or not (root / "node_modules").exists():
+        return _check(
+            "typecheck",
+            "TypeScript type check",
+            "skipped",
+            "Skipped — dependencies or Node.js toolchain unavailable",
+            started,
+        )
+    ok, output = _run_command(
+        ["npx", "tsc", "--noEmit"], root, TIMEOUT_TYPECHECK_SECONDS
+    )
+    if ok:
+        return _check(
+            "typecheck",
+            "TypeScript type check",
+            "passed",
+            "tsc --noEmit completed with no errors",
+            started,
+        )
+    return _check(
+        "typecheck",
+        "TypeScript type check",
+        "failed",
+        "Type errors reported by tsc",
+        started,
+        details=output,
+        suggestion=(
+            "Fix the TypeScript errors listed in details (generated sources), "
+            "then re-run QA. Type errors are not auto-fixed — corrections must "
+            "be reviewed by a human or agent."
+        ),
+    )
+
+
+def _check_build(root: Path) -> dict[str, Any]:
+    import time
+
+    started = time.time()
+    if not NODE_AVAILABLE or not (root / "node_modules").exists():
+        return _check(
+            "build",
+            "Production build",
+            "skipped",
+            "Skipped — dependencies or Node.js toolchain unavailable",
+            started,
+        )
+    ok, output = _run_command(
+        ["npx", "vite", "build"], root, TIMEOUT_BUILD_SECONDS
+    )
+    if ok:
+        return _check(
+            "build",
+            "Production build",
+            "passed",
+            "vite build completed successfully",
+            started,
+        )
+    return _check(
+        "build",
+        "Production build",
+        "failed",
+        "vite build failed",
+        started,
+        details=output,
+        suggestion=(
+            "Review the build output in details, correct the generated sources, "
+            "then re-run QA."
+        ),
+    )
+
+
+def _static_checks(root: Path, generation: GenerationRun) -> list[dict[str, Any]]:
+    return [
+        _check_structure(root, generation),
+        _check_package_json(root),
+        _check_css_tokens(root),
+        _check_routes(root),
+        _check_readme(root),
+        _check_secrets(root),
+    ]
+
+
+def _toolchain_checks(root: Path) -> list[dict[str, Any]]:
+    return [
+        _check_dependencies(root),
+        _check_typecheck(root),
+        _check_build(root),
+    ]
+
+
+def _browser_checks() -> list[dict[str, Any]]:
+    import time
+
+    started = time.time()
+    reason = (
+        "Browser automation is not enabled in this environment (dependency "
+        "approval required); this check is skipped, not passed."
+    )
+    return [
+        _check(
+            check_id,
+            name,
+            "skipped",
+            reason,
+            started,
+            suggestion="Enable an approved browser test dependency to run this check.",
+        )
+        for check_id, name in BROWSER_CHECKS
+    ]
+
+
+# --------------------------------------------------------------------------- #
+# Registered auto-fixes (deterministic, bounded, logged)
+# --------------------------------------------------------------------------- #
+
+def _fix_regenerate(
+    root: Path, session_factory: Callable[[], Any]
+) -> tuple[bool, str]:
+    """Re-project the latest manifest + analysis into the artifact directory."""
+    from app.services.analysis_service import AnalysisService
+
+    session = session_factory()
+    try:
+        project = session.get(Project, UUID(root.name))
+        if project is None:
+            return False, "project row disappeared"
+        manifest_entry = get_latest_manifest(session, project.id)
+        analysis = next(
+            (
+                item
+                for item in AnalysisService.list_project_analyses(
+                    session, project.id
+                )
+                if item.status == "completed" and item.result
+            ),
+            None,
+        )
+        if analysis is None:
+            return False, "no completed analysis for section content"
+        files = code_generator._write_project(  # noqa: SLF001
+            project=project,
+            manifest=manifest_entry.manifest,
+            manifest_version=manifest_entry.version,
+            analysis_result=analysis.result,
+            root=root,
+        )
+        return True, f"rewrote {len(files)} files from the design manifest"
+    finally:
+        session.close()
+
+
+def _fix_css_tokens(
+    root: Path, session_factory: Callable[[], Any]
+) -> tuple[bool, str]:
+    session = session_factory()
+    try:
+        project = session.get(Project, UUID(root.name))
+        if project is None:
+            return False, "project row disappeared"
+        manifest_entry = get_latest_manifest(session, project.id)
+        token_map, _ = code_generator._color_tokens(manifest_entry.manifest)  # noqa: SLF001
+        primary_font, _ = code_generator._font_tokens(manifest_entry.manifest)  # noqa: SLF001
+        css = code_generator._build_index_css(token_map, primary_font)  # noqa: SLF001
+        (root / "src" / "index.css").write_text(css, encoding="utf-8")
+        return True, "rewrote src/index.css from the design manifest"
+    finally:
+        session.close()
+
+
+# check_id -> (fix label, fix function). Everything else is suggestion-only.
+AUTO_FIXES: dict[
+    str,
+    tuple[str, Callable[[Path, Callable[[], Any]], tuple[bool, str]]],
+] = {
+    "structure": ("regenerate_project", _fix_regenerate),
+    "package_json": ("regenerate_project", _fix_regenerate),
+    "css_tokens": ("rewrite_index_css", _fix_css_tokens),
+    "routes": ("regenerate_project", _fix_regenerate),
+    "readme": ("regenerate_project", _fix_regenerate),
+}
+
+
+def execute_qa(
+    root: Path,
+    generation: GenerationRun,
+    session_factory: Callable[[], Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+    """Run all checks and the controlled auto-fix/re-test cycle.
+
+    Returns (checks, fixes_applied, fix_attempts). The fix loop is bounded by
+    MAX_FIX_ATTEMPTS; each attempt is logged regardless of outcome.
+    """
+    checks = _static_checks(root, generation)
+    fixes_applied: list[dict[str, Any]] = []
+    attempts = 0
+
+    def failed_fixable() -> list[dict[str, Any]]:
+        return [
+            c
+            for c in checks
+            if c["status"] == "failed" and c["id"] in AUTO_FIXES
+        ]
+
+    while failed_fixable() and attempts < MAX_FIX_ATTEMPTS:
+        attempts += 1
+        for current in list(failed_fixable()):
+            fix_id, fix_fn = AUTO_FIXES[current["id"]]
+            try:
+                ok, note = fix_fn(root, session_factory)
+            except Exception as exc:  # noqa: BLE001 — record, never crash the run
+                ok, note = False, f"{type(exc).__name__}: {exc}"[:2000]
+            fixes_applied.append(
+                {
+                    "check_id": current["id"],
+                    "fix": fix_id,
+                    "attempt": attempts,
+                    "result": "applied" if ok else "failed",
+                    "note": note[:2000],
+                }
+            )
+            if ok:
+                # Re-test only the repaired check (controlled re-test cycle).
+                index = checks.index(current)
+                if current["id"] == "css_tokens":
+                    checks[index] = _check_css_tokens(root)
+                else:
+                    checks[index] = _check_structure(root, generation) if current["id"] == "structure" else _check_package_json(root) if current["id"] == "package_json" else _check_routes(root) if current["id"] == "routes" else _check_readme(root)
+
+    checks.extend(_toolchain_checks(root))
+    checks.extend(_browser_checks())
+    return checks, fixes_applied, attempts
+
+
+# --------------------------------------------------------------------------- #
+# Runner (one active QA run per project, background thread)
+# --------------------------------------------------------------------------- #
+
+class QARunner:
+    """Runs QA executions in background threads, keyed by run id."""
+
+    def __init__(self, database: Database) -> None:
+        self._database = database
+        self._lock = threading.Lock()
+        self._active: dict[UUID, dict[str, Any]] = {}
+        self._by_project: dict[UUID, UUID] = {}
+
+    def submit(self, project_id: UUID) -> QARunRead:
+        with self._database.session_factory() as session:
+            project = session.get(Project, project_id)
+            if project is None:
+                raise ProjectNotFoundError(project_id)
+
+            generation = session.execute(
+                select(GenerationRun)
+                .where(GenerationRun.project_id == project_id)
+                .order_by(GenerationRun.created_at.desc(), GenerationRun.id.desc())
+                .limit(1)
+            ).scalar_one_or_none()
+            if generation is None:
+                raise QaRequiresGenerationError(
+                    project_id,
+                    "code generation — generate the application first",
+                )
+            if generation.status != "completed":
+                raise QaRequiresGenerationError(
+                    project_id,
+                    "latest code-generation run must be completed before QA",
+                )
+
+            with self._lock:
+                if project_id in self._by_project:
+                    raise QaConflictError(project_id)
+
+                run = QARun(
+                    project_id=project_id,
+                    generation_run_id=generation.id,
+                    status="queued",
+                    checks=[],
+                    fixes_applied=[],
+                )
+                session.add(run)
+                session.commit()
+                session.refresh(run)
+
+                read = QARunRead.model_validate(run)
+                thread = threading.Thread(
+                    target=self._execute,
+                    args=(run.id, project_id),
+                    name=f"qa-{str(project_id)[:8]}",
+                    daemon=True,
+                )
+                self._active[run.id] = {"thread": thread, "project_id": project_id}
+                self._by_project[project_id] = run.id
+                thread.start()
+                return read
+
+    def _execute(self, run_id: UUID, project_id: UUID) -> None:
+        try:
+            with self._database.session_factory() as session:
+                run = session.get(QARun, run_id)
+                if run is None:
+                    return
+                run.status = "running"
+                run.started_at = utc_now()
+                session.commit()
+
+                generation = session.get(GenerationRun, run.generation_run_id)
+                if generation is None:
+                    raise GenerationRunNotFoundError(project_id, str(run_id))
+
+            root = code_generator.GENERATED_ROOT / str(project_id)
+            checks, fixes, attempts = execute_qa(
+                root, generation, self._database.session_factory
+            )
+
+            passed = sum(1 for c in checks if c["status"] == "passed")
+            failed = sum(1 for c in checks if c["status"] == "failed")
+            skipped = sum(1 for c in checks if c["status"] == "skipped")
+
+            with self._database.session_factory() as session:
+                run = session.get(QARun, run_id)
+                if run is None:
+                    return
+                run.status = "completed"
+                run.checks = checks
+                run.fixes_applied = fixes
+                run.fix_attempts = attempts
+                run.passed_count = passed
+                run.failed_count = failed
+                run.skipped_count = skipped
+                run.finished_at = utc_now()
+                session.commit()
+        except Exception as exc:  # noqa: BLE001 — QA failures persist on the record
+            try:
+                with self._database.session_factory() as session:
+                    run = session.get(QARun, run_id)
+                    if run is not None:
+                        run.status = "failed"
+                        run.error_code = type(exc).__name__
+                        run.error_message = str(exc)[:2000]
+                        run.finished_at = utc_now()
+                        session.commit()
+            except Exception:  # noqa: BLE001
+                pass
+        finally:
+            with self._lock:
+                self._active.pop(run_id, None)
+                if self._by_project.get(project_id) == run_id:
+                    self._by_project.pop(project_id, None)
+
+    def recover_stalled(self) -> int:
+        """Mark runs left 'queued'/'running' by a crash as failed. Returns count."""
+        with self._database.session_factory() as session:
+            stalled = session.execute(
+                select(QARun).where(QARun.status.in_(("queued", "running")))
+            ).scalars().all()
+            for run in stalled:
+                run.status = "failed"
+                run.error_code = "InterruptedRun"
+                run.error_message = (
+                    "QA run was interrupted by a server restart before completion"
+                )
+                run.finished_at = utc_now()
+            session.commit()
+            return len(stalled)
+
+    def get_status(self, run_id: UUID) -> str | None:
+        with self._database.session_factory() as session:
+            run = session.get(QARun, run_id)
+            return run.status if run is not None else None
+
+    def active_run_ids(self) -> list[UUID]:
+        with self._lock:
+            return list(self._active)

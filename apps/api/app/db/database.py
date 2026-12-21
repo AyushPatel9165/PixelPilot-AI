@@ -49,6 +49,9 @@ class Database:
         self.database_url = database_url
         url = make_url(database_url)
         connect_args = {"check_same_thread": False} if url.get_backend_name() == "sqlite" else {}
+        if url.get_backend_name() == "sqlite":
+            # Wait up to 30s for a write lock instead of failing immediately.
+            connect_args["timeout"] = 30
         self.engine = create_engine(
             url,
             connect_args=connect_args,
@@ -56,9 +59,13 @@ class Database:
         )
         if url.get_backend_name() == "sqlite":
             @event.listens_for(self.engine, "connect")
-            def enable_sqlite_foreign_keys(sqlite_connection, _record) -> None:
+            def configure_sqlite(sqlite_connection, _record) -> None:
                 cursor = sqlite_connection.cursor()
                 cursor.execute("PRAGMA foreign_keys=ON")
+                # WAL lets readers and the writer proceed concurrently and
+                # removes the classic read-then-write lock upgrade deadlock.
+                cursor.execute("PRAGMA journal_mode=WAL")
+                cursor.execute("PRAGMA synchronous=NORMAL")
                 cursor.close()
         self.session_factory = sessionmaker(
             bind=self.engine,
@@ -78,6 +85,7 @@ class Database:
         from app.models.design_manifest import DesignManifest  # noqa: F401
         from app.models.analysis import Analysis  # noqa: F401
         from app.models.generation import GenerationRun  # noqa: F401
+        from app.models.qa import QARun  # noqa: F401
 
         self._migrate_project_schema()
         Base.metadata.create_all(bind=self.engine)

@@ -12,6 +12,7 @@ from app.core.exceptions import install_exception_handlers
 from app.core.logging import configure_logging, logger
 from app.db.database import Database
 from app.services.analysis_runner import AnalysisRunner
+from app.services.qa_runner import QARunner
 
 
 MAX_MANIFEST_REQUEST_BYTES = 2 * 1024 * 1024
@@ -41,6 +42,12 @@ def create_app(
             if recovered:
                 logger.warning("Recovered %d stalled analysis job(s)", recovered)
             app.state.analysis_runner = runner
+            qa_runner = QARunner(application_database)
+            # QA runs interrupted by a restart are failed at startup as well.
+            qa_stalled = qa_runner.recover_stalled()
+            if qa_stalled:
+                logger.warning("Recovered %d stalled QA run(s)", qa_stalled)
+            app.state.qa_runner = qa_runner
             yield
         finally:
             application_database.dispose()
