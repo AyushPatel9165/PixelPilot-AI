@@ -285,20 +285,22 @@ TXT text exports exist beside all 40 screen PDFs and the component-library PDF. 
 
 ## F2. Corrected 10-screen implementation status
 
-Evidence is from [App.tsx:20-33](/C:/Users/pp333/OneDrive/Music/AI%20ALL%20tasks/Figma%20Automation/apps/web/src/App.tsx:20).
+Evidence is from [App.tsx](../apps/web/src/App.tsx). Updated after the
+phased implementation (commits `e4142d0` → `682614a`); 166 backend tests
+pass.
 
 | Screen | Route | Source evidence | Correct status |
 |---|---|---|---|
-| Dashboard | `/dashboard` | [DashboardPage.tsx:13](/C:/Users/pp333/OneDrive/Music/AI%20ALL%20tasks/Figma%20Automation/apps/web/src/pages/DashboardPage.tsx:13) | Working project data; generation/activity metrics are missing |
-| Create New Project | `/projects/new` | [CreateProjectPage.tsx:40](/C:/Users/pp333/OneDrive/Music/AI%20ALL%20tasks/Figma%20Automation/apps/web/src/pages/CreateProjectPage.tsx:40) | Working project persistence; visual source-control and binary-upload requirements remain unconfirmed |
-| Website Analysis | `/projects/:projectId/analysis` | [ProjectAnalysisPage.tsx:21](/C:/Users/pp333/OneDrive/Music/AI%20ALL%20tasks/Figma%20Automation/apps/web/src/pages/ProjectAnalysisPage.tsx:21) | Demo-only; no live browser/network analysis |
-| Design System | `/projects/:projectId/design-system` | [ProjectDesignSystemPage.tsx:11](/C:/Users/pp333/OneDrive/Music/AI%20ALL%20tasks/Figma%20Automation/apps/web/src/pages/ProjectDesignSystemPage.tsx:11) | Static demo tokens; manifest infrastructure exists |
-| Figma Generation | `/projects/:projectId/figma` | [ProjectFigmaPage.tsx:53](/C:/Users/pp333/OneDrive/Music/AI%20ALL%20tasks/Figma%20Automation/apps/web/src/pages/ProjectFigmaPage.tsx:53) | Figma source metadata works; native generation is simulated |
-| Code Generation | `/projects/:projectId/code` | [WorkflowPlaceholderPage.tsx:8](/C:/Users/pp333/OneDrive/Music/AI%20ALL%20tasks/Figma%20Automation/apps/web/src/pages/WorkflowPlaceholderPage.tsx:8) | Placeholder only |
-| Validation & QA | No route | [App.tsx:20-33](/C:/Users/pp333/OneDrive/Music/AI%20ALL%20tasks/Figma%20Automation/apps/web/src/App.tsx:20) | Not implemented |
-| Live Preview | No route | [App.tsx:20-33](/C:/Users/pp333/OneDrive/Music/AI%20ALL%20tasks/Figma%20Automation/apps/web/src/App.tsx:20) | Not implemented; exact dimensions are a visual observation, not an approved requirement |
-| Agent Activity | No route | [App.tsx:20-33](/C:/Users/pp333/OneDrive/Music/AI%20ALL%20tasks/Figma%20Automation/apps/web/src/App.tsx:20) | Not implemented |
-| Export & Delivery | No route | [App.tsx:20-33](/C:/Users/pp333/OneDrive/Music/AI%20ALL%20tasks/Figma%20Automation/apps/web/src/App.tsx:20) | Not implemented |
+| Dashboard | `/dashboard` | [DashboardPage.tsx](../apps/web/src/pages/DashboardPage.tsx) | Working project data; generation/activity metrics are missing |
+| Create New Project | `/projects/new` | [CreateProjectPage.tsx](../apps/web/src/pages/CreateProjectPage.tsx) | Working project persistence; visual source-control and binary-upload requirements remain unconfirmed |
+| Website Analysis | `/projects/:projectId/analysis` | [ProjectAnalysisPage.tsx](../apps/web/src/pages/ProjectAnalysisPage.tsx) | **Working**: fixture + SSRF-guarded live URL analysis, background runner, progress/cancel/retry UI |
+| Design System | `/projects/:projectId/design-system` | [ProjectDesignSystemPage.tsx](../apps/web/src/pages/ProjectDesignSystemPage.tsx) | **Working**: versioned manifests generated from real analysis (provenance: observed/inferred/unavailable) |
+| Figma Generation | `/projects/:projectId/figma` | [ProjectFigmaPage.tsx](../apps/web/src/pages/ProjectFigmaPage.tsx) | Figma source metadata works; native generation is simulated (needs a Figma token to connect) |
+| Code Generation | `/projects/:projectId/code` | [ProjectCodeGenerationPage.tsx](../apps/web/src/pages/ProjectCodeGenerationPage.tsx) | **Working**: manifest → runnable Vite/React/TS/Tailwind app (verified: installs, type-checks, builds) |
+| Validation & QA | `/projects/:projectId/qa` | [ProjectQaPage.tsx](../apps/web/src/pages/ProjectQaPage.tsx) | **Working**: 13 checks (9 executable + 4 honest browser skips), bounded auto-fix (max 2 attempts, logged) |
+| Live Preview | `/projects/:projectId/preview` | [ProjectPreviewPage.tsx](../apps/web/src/pages/ProjectPreviewPage.tsx) | **Working**: serves the built app with 1440/768/390 viewport switching, reload, new-tab |
+| Agent Activity | `/projects/:projectId/activity` | [ProjectActivityPage.tsx](../apps/web/src/pages/ProjectActivityPage.tsx) | **Working**: newest-first feed aggregated from real stage records |
+| Export & Delivery | `/projects/:projectId/export` | [ProjectExportPage.tsx](../apps/web/src/pages/ProjectExportPage.tsx) | **Working**: source ZIP + full JSON archive downloads, GitHub push steps |
 
 ## G. Reusable infrastructure
 
