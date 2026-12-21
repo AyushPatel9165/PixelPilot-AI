@@ -6,6 +6,7 @@ import {
   Search,
   ShieldCheck,
   Monitor,
+  Activity,
 } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 
@@ -28,7 +29,9 @@ export function ProjectWorkflowNav({ projectId }: ProjectWorkflowNavProps) {
             ? 'qa'
             : pathname.endsWith('/preview')
               ? 'preview'
-              : pathname.endsWith('/code')
+              : pathname.endsWith('/activity')
+                ? 'activity'
+                : pathname.endsWith('/code')
               ? 'code'
               : 'code'
 
@@ -40,6 +43,7 @@ export function ProjectWorkflowNav({ projectId }: ProjectWorkflowNavProps) {
     { id: 'code', label: 'Code Generation', to: `${projectPath}/code`, icon: Code2 },
     { id: 'qa', label: 'Validation & QA', to: `${projectPath}/qa`, icon: ShieldCheck },
     { id: 'preview', label: 'Live Preview', to: `${projectPath}/preview`, icon: Monitor },
+    { id: 'activity', label: 'Agent Activity', to: `${projectPath}/activity`, icon: Activity },
   ]
 
   return (

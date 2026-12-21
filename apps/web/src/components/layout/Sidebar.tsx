@@ -39,6 +39,7 @@ export function Sidebar({ mobile = false, onNavigate }: SidebarProps) {
           { label: 'Code generation', to: `/projects/${encodeURIComponent(projectId)}/code`, icon: Code2 },
           { label: 'Validation & QA', to: `/projects/${encodeURIComponent(projectId)}/qa`, icon: ShieldCheck },
           { label: 'Live preview', to: `/projects/${encodeURIComponent(projectId)}/preview`, icon: Monitor },
+          { label: 'Agent activity', to: `/projects/${encodeURIComponent(projectId)}/activity`, icon: Activity },
         ]
       : []),
   ]

@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.routes import (
+    activity,
     analyses,
     design_manifests,
     generations,
@@ -28,3 +29,4 @@ api_router.include_router(
 )
 api_router.include_router(qa.router, prefix="/projects", tags=["qa"])
 api_router.include_router(preview.router, prefix="/projects", tags=["preview"])
+api_router.include_router(activity.router, prefix="/projects", tags=["activity"])

@@ -7,6 +7,7 @@ import { ProjectAnalysisPage } from './pages/ProjectAnalysisPage'
 import { ProjectCodeGenerationPage } from './pages/ProjectCodeGenerationPage'
 import { ProjectQaPage } from './pages/ProjectQaPage'
 import { ProjectPreviewPage } from './pages/ProjectPreviewPage'
+import { ProjectActivityPage } from './pages/ProjectActivityPage'
 import { ProjectDesignSystemPage } from './pages/ProjectDesignSystemPage'
 import { ProjectFigmaPage } from './pages/ProjectFigmaPage'
 import { ProjectOverviewPage } from './pages/ProjectOverviewPage'
@@ -33,6 +34,7 @@ export default function App() {
               />
               <Route path="qa" element={<ProjectQaPage />} />
               <Route path="preview" element={<ProjectPreviewPage />} />
+              <Route path="activity" element={<ProjectActivityPage />} />
             </Route>
             <Route path="*" element={<NotFoundPage />} />
           </Route>
