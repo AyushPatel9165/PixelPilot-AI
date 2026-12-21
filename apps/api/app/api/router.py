@@ -7,6 +7,7 @@ from app.api.routes import (
     export,
     figma,
     generations,
+    pipeline,
     preview,
     projects,
     qa,
@@ -15,6 +16,7 @@ from app.api.routes import (
 
 api_router = APIRouter()
 api_router.include_router(stats.router, tags=["stats"])
+api_router.include_router(pipeline.router, prefix="/projects", tags=["pipeline"])
 api_router.include_router(projects.router, prefix="/projects", tags=["projects"])
 api_router.include_router(
     design_manifests.router,

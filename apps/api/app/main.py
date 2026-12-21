@@ -12,6 +12,7 @@ from app.core.exceptions import install_exception_handlers
 from app.core.logging import configure_logging, logger
 from app.db.database import Database
 from app.services.analysis_runner import AnalysisRunner
+from app.services.pipeline_runner import PipelineRunner
 from app.services.qa_runner import QARunner
 
 
@@ -48,6 +49,14 @@ def create_app(
             if qa_stalled:
                 logger.warning("Recovered %d stalled QA run(s)", qa_stalled)
             app.state.qa_runner = qa_runner
+            pipeline_runner = PipelineRunner(application_database, runner)
+            pipeline_stalled = pipeline_runner.recover_stalled()
+            if pipeline_stalled:
+                logger.warning(
+                    "Recovered %s stalled pipeline run(s) at startup",
+                    pipeline_stalled,
+                )
+            app.state.pipeline_runner = pipeline_runner
             yield
         finally:
             application_database.dispose()

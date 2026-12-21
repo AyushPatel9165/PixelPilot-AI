@@ -86,6 +86,7 @@ class Database:
         from app.models.analysis import Analysis  # noqa: F401
         from app.models.generation import GenerationRun  # noqa: F401
         from app.models.qa import QARun  # noqa: F401
+        from app.models.pipeline import PipelineRun  # noqa: F401
 
         self._migrate_project_schema()
         Base.metadata.create_all(bind=self.engine)

@@ -57,6 +57,23 @@ class QaRequiresGenerationError(Exception):
         )
 
 
+class PipelineConflictError(Exception):
+    """Raised when a pipeline run is already active for the project."""
+
+    def __init__(self, project_id: object) -> None:
+        self.project_id = project_id
+        super().__init__("A pipeline run is already in progress for this project.")
+
+
+class PipelineNotFoundError(Exception):
+    """Raised when a pipeline run cannot be located for the project."""
+
+    def __init__(self, project_id: object, run_id: object) -> None:
+        self.project_id = project_id
+        self.run_id = run_id
+        super().__init__("The pipeline run was not found.")
+
+
 class FigmaTokenNotConfiguredError(Exception):
     """Raised when a Figma call is attempted without a configured token."""
 
@@ -189,6 +206,22 @@ def install_exception_handlers(app: FastAPI) -> None:
                 "detail": "Design manifest data is invalid.",
                 "errors": _validation_details(exc.errors),
             },
+        )
+
+    @app.exception_handler(PipelineConflictError)
+    async def pipeline_conflict_handler(
+        request: Request,
+        exc: PipelineConflictError,
+    ) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+    @app.exception_handler(PipelineNotFoundError)
+    async def pipeline_not_found_handler(
+        request: Request,
+        exc: PipelineNotFoundError,
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=404, content={"detail": "Pipeline run not found."}
         )
 
     @app.exception_handler(FigmaTokenNotConfiguredError)

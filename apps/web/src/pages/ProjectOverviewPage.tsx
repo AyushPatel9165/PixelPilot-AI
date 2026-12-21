@@ -1,6 +1,7 @@
 import { ArrowRight } from 'lucide-react'
 import { Link, useOutletContext } from 'react-router-dom'
 import { ProjectSummaryCard } from '../components/analysis/ProjectSummaryCard'
+import { PipelineCard } from '../components/pipeline/PipelineCard'
 import type { ProjectWorkspace } from '../types/project'
 
 export function ProjectOverviewPage() {
@@ -20,11 +21,14 @@ export function ProjectOverviewPage() {
 
       <ProjectSummaryCard project={project} />
 
+      <PipelineCard />
+
       <section className="flex flex-col gap-3 rounded-card border border-border bg-primary-subtle p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
         <div>
           <h2 className="text-sm font-semibold text-foreground">Continue to Website Analysis</h2>
           <p className="mt-1 text-xs leading-5 text-muted">
-            The next stage is a prototype workflow; no website inspection is performed.
+            Real website inspection with SSRF-guarded fetches, or run every
+            stage at once with the one-click pipeline above.
           </p>
         </div>
         <Link
