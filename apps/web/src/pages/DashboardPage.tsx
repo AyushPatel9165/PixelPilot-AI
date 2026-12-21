@@ -5,6 +5,7 @@ import { ApiErrorNotice } from '../components/ui/ApiErrorNotice'
 import { MetricCard } from '../components/dashboard/MetricCard'
 import { RecentProjects } from '../components/dashboard/RecentProjects'
 import { useProjects } from '../hooks/useProjects'
+import { getDashboardStats, type ApiDashboardStats } from '../api/stats'
 import type { DashboardMetric } from '../data/dashboard'
 import { toProjectWorkspace } from '../utils/projectApiAdapter'
 
@@ -13,6 +14,17 @@ const PROJECTS_PER_PAGE = 8
 export function DashboardPage() {
   const [page, setPage] = useState(1)
   const projectsQuery = useProjects(page, PROJECTS_PER_PAGE)
+  const [stats, setStats] = useState<ApiDashboardStats | null>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void getDashboardStats(controller.signal)
+      .then(setStats)
+      .catch(() => {
+        // Metrics are supplementary — the dashboard still works without them.
+      })
+    return () => controller.abort()
+  }, [])
 
   useEffect(() => {
     if (
@@ -53,6 +65,41 @@ export function DashboardPage() {
           value: projectsQuery.data.items.reduce((count, project) => count + project.target_devices.length, 0),
           detail: 'Selections on this page',
           icon: 'devices',
+        },
+      ]
+    : []
+
+  const workflowMetrics: DashboardMetric[] = stats
+    ? [
+        {
+          label: 'Analyses completed',
+          value: stats.analyses_completed,
+          detail:
+            stats.analyses_active > 0
+              ? `${stats.analyses_active} running now`
+              : 'No runs in flight',
+          icon: 'analyses',
+        },
+        {
+          label: 'Design manifests',
+          value: stats.manifests_total,
+          detail: 'Versioned from completed analyses',
+          icon: 'manifests',
+        },
+        {
+          label: 'Files generated',
+          value: stats.files_generated,
+          detail: `${stats.generation_runs_completed} completed run${stats.generation_runs_completed === 1 ? '' : 's'}`,
+          icon: 'code',
+        },
+        {
+          label: 'QA pass rate',
+          value: `${stats.qa_pass_rate}%`,
+          detail:
+            stats.qa_runs_completed > 0
+              ? `${stats.qa_checks_passed} passed · ${stats.qa_checks_failed} failed checks`
+              : 'No QA runs yet',
+          icon: 'qa',
         },
       ]
     : []
@@ -105,6 +152,24 @@ export function DashboardPage() {
               <MetricCard key={metric.label} metric={metric} />
             ))}
           </section>
+
+          {workflowMetrics.length > 0 && (
+            <section aria-label="Workflow metrics" className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-foreground">
+                  Workflow metrics
+                </h2>
+                <span className="text-[11px] text-muted">
+                  From the local API database
+                </span>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                {workflowMetrics.map((metric) => (
+                  <MetricCard key={metric.label} metric={metric} />
+                ))}
+              </div>
+            </section>
+          )}
 
           <section className="grid gap-6 xl:grid-cols-[minmax(0,1.65fr)_minmax(280px,1fr)]">
             <div className="min-w-0 rounded-card border border-border bg-surface p-4 shadow-card sm:p-5">

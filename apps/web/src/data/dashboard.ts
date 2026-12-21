@@ -1,9 +1,17 @@
 export type WorkflowStage = 'analysis' | 'design-system' | 'figma' | 'code'
-export type MetricIcon = 'projects' | 'websites' | 'screenshots' | 'devices'
+export type MetricIcon =
+  | 'projects'
+  | 'websites'
+  | 'screenshots'
+  | 'devices'
+  | 'analyses'
+  | 'manifests'
+  | 'code'
+  | 'qa'
 
 export interface DashboardMetric {
   label: string
-  value: number
+  value: number | string
   detail: string
   icon: MetricIcon
 }

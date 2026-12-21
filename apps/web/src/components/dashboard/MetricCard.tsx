@@ -1,4 +1,14 @@
-import { FileImage, FolderKanban, Globe2, MonitorSmartphone, type LucideIcon } from 'lucide-react'
+import {
+  Code2,
+  FileImage,
+  FolderKanban,
+  Globe2,
+  MonitorSmartphone,
+  Palette,
+  Search,
+  ShieldCheck,
+  type LucideIcon,
+} from 'lucide-react'
 import type { DashboardMetric, MetricIcon } from '../../data/dashboard'
 
 const metricIcons: Record<MetricIcon, LucideIcon> = {
@@ -6,6 +16,10 @@ const metricIcons: Record<MetricIcon, LucideIcon> = {
   websites: Globe2,
   screenshots: FileImage,
   devices: MonitorSmartphone,
+  analyses: Search,
+  manifests: Palette,
+  code: Code2,
+  qa: ShieldCheck,
 }
 
 export function MetricCard({ metric }: { metric: DashboardMetric }) {

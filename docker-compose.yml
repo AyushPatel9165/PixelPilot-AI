@@ -1,0 +1,35 @@
+# PixelPilot AI — local-first stack.
+#
+#   docker compose up --build
+#     Web UI  → http://localhost:8080
+#     API     → http://localhost:8000  (docs at /docs)
+#
+# The SQLite database and generated applications live in the named
+# volume `api-data` (mounted at /app/data). Set FIGMA_API_TOKEN in a
+# .env file next to this compose file to enable live Figma verification.
+
+services:
+  api:
+    build: ./apps/api
+    image: pixelpilot-api
+    ports:
+      - "8000:8000"
+    environment:
+      FIGMA_API_TOKEN: ${FIGMA_API_TOKEN:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      - api-data:/app/data
+    restart: unless-stopped
+
+  web:
+    build: ./apps/web
+    image: pixelpilot-web
+    ports:
+      - "8080:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  api-data:

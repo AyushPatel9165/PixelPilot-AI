@@ -10,9 +10,11 @@ from app.api.routes import (
     preview,
     projects,
     qa,
+    stats,
 )
 
 api_router = APIRouter()
+api_router.include_router(stats.router, tags=["stats"])
 api_router.include_router(projects.router, prefix="/projects", tags=["projects"])
 api_router.include_router(
     design_manifests.router,
