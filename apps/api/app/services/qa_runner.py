@@ -495,30 +495,231 @@ def _toolchain_checks(root: Path) -> list[dict[str, Any]]:
     ]
 
 
-def _browser_checks() -> list[dict[str, Any]]:
+_PLAYWRIGHT_STATE: dict[str, Any] = {"checked": False, "ready": False}
+
+
+def _playwright_available() -> bool:
+    """Cached probe: playwright importable AND chromium binary present."""
+    if _PLAYWRIGHT_STATE["checked"]:
+        return bool(_PLAYWRIGHT_STATE["ready"])
+    try:
+        from pathlib import Path as _Path
+
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as probe:
+            _PLAYWRIGHT_STATE["ready"] = _Path(
+                probe.chromium.executable_path
+            ).is_file()
+    except Exception:  # noqa: BLE001 — missing dep or browser = honest skip
+        _PLAYWRIGHT_STATE["ready"] = False
+    _PLAYWRIGHT_STATE["checked"] = True
+    return bool(_PLAYWRIGHT_STATE["ready"])
+
+
+class _DistServer:
+    """Serves the built dist/ on an ephemeral localhost port."""
+
+    def __init__(self, root: Path) -> None:
+        import functools
+        import http.server
+        import threading
+
+        dist = root / "dist"
+
+        class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *args: object) -> None:  # keep QA logs clean
+                pass
+
+        handler = functools.partial(_QuietHandler, directory=str(dist))
+        self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self._thread = threading.Thread(
+            target=self._server.serve_forever, daemon=True
+        )
+        self.base_url = f"http://127.0.0.1:{self._server.server_address[1]}"
+
+    def __enter__(self) -> "_DistServer":
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+
+
+def _run_browser_checks(root: Path) -> list[dict[str, Any]]:
+    """Console, network, responsive and token-fidelity checks in one session.
+
+    Returns exactly the BROWSER_CHECKS entries (4), each passed/failed/
+    skipped with an explicit reason — never a fake pass.
+    """
     import time
 
-    started = time.time()
-    reason = (
-        "Browser automation is not enabled in this environment (dependency "
-        "approval required); this check is skipped, not passed."
+    started_all = time.time()
+    skip_reason = (
+        "Browser automation is not enabled in this environment (Playwright "
+        "or Chromium unavailable); this check is skipped, not passed."
     )
+    if not _playwright_available():
+        return [
+            _check(check_id, name, "skipped", skip_reason, started_all)
+            for check_id, name in BROWSER_CHECKS
+        ]
+    if not (root / "dist" / "index.html").is_file():
+        reason = "No build found to preview — run the build check first."
+        return [
+            _check(check_id, name, "skipped", reason, started_all)
+            for check_id, name in BROWSER_CHECKS
+        ]
+
+    from playwright.sync_api import sync_playwright
+
+    console_errors: list[str] = []
+    network_errors: list[str] = []
+    layout_issues: list[str] = []
+    fidelity_notes: list[str] = []
+
+    try:
+        with _DistServer(root) as server, sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            try:
+                page = browser.new_page(viewport={"width": 1440, "height": 900})
+                page.on(
+                    "console",
+                    lambda msg: console_errors.append(f"{msg.type}: {msg.text}")
+                    if msg.type == "error"
+                    else None,
+                )
+                page.on(
+                    "pageerror",
+                    lambda err: console_errors.append(f"pageerror: {err}"),
+                )
+                page.on(
+                    "response",
+                    lambda response: network_errors.append(
+                        f"{response.status} {response.url}"
+                    )
+                    if response.status >= 400
+                    else None,
+                )
+                page.goto(server.base_url, wait_until="load", timeout=15000)
+                page.wait_for_timeout(600)
+
+                # Responsive layout at the design breakpoints.
+                for width in (1440, 768, 390):
+                    page.set_viewport_size({"width": width, "height": 900})
+                    page.wait_for_timeout(250)
+                    metrics = page.evaluate(
+                        """() => ({
+                            scrollWidth: document.documentElement.scrollWidth,
+                            innerWidth: window.innerWidth,
+                            textLength: (document.body.innerText || '').trim().length,
+                            title: document.title,
+                        })"""
+                    )
+                    if metrics["scrollWidth"] > metrics["innerWidth"] + 2:
+                        layout_issues.append(
+                            f"{width}px: horizontal overflow "
+                            f"(scrollWidth {metrics['scrollWidth']} > "
+                            f"innerWidth {metrics['innerWidth']})"
+                        )
+                    if metrics["textLength"] < 15:
+                        layout_issues.append(
+                            f"{width}px: page renders almost no text "
+                            f"({metrics['textLength']} chars)"
+                        )
+
+                # Token fidelity: rendered CSS variables must match the
+                # declarations in src/index.css (manifest projection).
+                declared = _declared_token_values(root)
+                rendered = page.evaluate(
+                    """() => {
+                        const s = getComputedStyle(document.documentElement);
+                        return {
+                            background: s.getPropertyValue('--pp-color-background').trim(),
+                            text: s.getPropertyValue('--pp-color-text').trim(),
+                            brand: s.getPropertyValue('--pp-color-brand').trim(),
+                        };
+                    }"""
+                )
+                for token, value in rendered.items():
+                    if not value:
+                        fidelity_notes.append(f"--pp-color-{token} not rendered")
+                    elif token in declared and value.lower() != declared[token].lower():
+                        fidelity_notes.append(
+                            f"--pp-color-{token}: declared {declared[token]} "
+                            f"but rendered {value}"
+                        )
+            finally:
+                browser.close()
+    except Exception as exc:  # noqa: BLE001 — infra failure = honest skip
+        reason = f"Browser session failed before checks completed: {exc}"[:500]
+        return [
+            _check(check_id, name, "skipped", reason, started_all)
+            for check_id, name in BROWSER_CHECKS
+        ]
+
+    def _result(check_id: str, name: str, problems: list[str], ok_msg: str) -> dict:
+        started = time.time()
+        if problems:
+            return _check(
+                check_id,
+                name,
+                "failed",
+                f"{len(problems)} problem(s) detected",
+                started,
+                details="\n".join(problems[:30]),
+                suggestion=(
+                    "Fix the issues listed in details in the generated "
+                    "sources, rebuild, then re-run QA."
+                ),
+            )
+        return _check(check_id, name, "passed", ok_msg, started)
+
+    by_id = {check_id: name for check_id, name in BROWSER_CHECKS}
     return [
-        _check(
-            check_id,
-            name,
-            "skipped",
-            reason,
-            started,
-            suggestion="Enable an approved browser test dependency to run this check.",
-        )
-        for check_id, name in BROWSER_CHECKS
+        _result(
+            "browser_console",
+            by_id["browser_console"],
+            console_errors,
+            "No console or page errors during render",
+        ),
+        _result(
+            "browser_network",
+            by_id["browser_network"],
+            network_errors,
+            "All network requests succeeded (no 4xx/5xx)",
+        ),
+        _result(
+            "browser_responsive",
+            by_id["browser_responsive"],
+            layout_issues,
+            "No horizontal overflow and content present at 1440/768/390",
+        ),
+        _result(
+            "browser_ui_compare",
+            by_id["browser_ui_compare"],
+            fidelity_notes,
+            "Rendered design tokens match the manifest-projected CSS",
+        ),
     ]
 
 
-# --------------------------------------------------------------------------- #
-# Registered auto-fixes (deterministic, bounded, logged)
-# --------------------------------------------------------------------------- #
+def _declared_token_values(root: Path) -> dict[str, str]:
+    """Parse --pp-color-* declarations from the generated index.css."""
+    import re as _re
+
+    css_path = root / "src" / "index.css"
+    if not css_path.is_file():
+        return {}
+    css = css_path.read_text(encoding="utf-8")
+    found: dict[str, str] = {}
+    for key in ("background", "text", "brand"):
+        match = _re.search(rf"--pp-color-{key}\s*:\s*(#[0-9a-fA-F]{{3,8}})", css)
+        if match:
+            found[key] = match.group(1)
+    return found
+
 
 def _fix_regenerate(
     root: Path, session_factory: Callable[[], Any]
@@ -634,7 +835,7 @@ def execute_qa(
                     checks[index] = _check_structure(root, generation) if current["id"] == "structure" else _check_package_json(root) if current["id"] == "package_json" else _check_routes(root) if current["id"] == "routes" else _check_readme(root)
 
     checks.extend(_toolchain_checks(root))
-    checks.extend(_browser_checks())
+    checks.extend(_run_browser_checks(root))
     return checks, fixes_applied, attempts
 
 

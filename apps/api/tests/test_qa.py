@@ -89,10 +89,15 @@ def test_qa_full_report_with_browser_skips(client: TestClient):
             by_id[check_id]["details"],
         )
 
-    # Browser checks are honestly skipped — never reported as passing.
+    # Browser checks run for real when Playwright + Chromium exist,
+    # otherwise skip with an explicit reason — never a fake pass.
     for check_id in ("browser_console", "browser_network", "browser_responsive", "browser_ui_compare"):
-        assert by_id[check_id]["status"] == "skipped"
-        assert "skipped" in by_id[check_id]["message"].lower()
+        status = by_id[check_id]["status"]
+        assert status in ("passed", "skipped"), (check_id, by_id[check_id])
+        if status == "skipped":
+            assert len(by_id[check_id]["message"]) > 10, by_id[check_id]
+        else:
+            assert by_id[check_id]["duration_ms"] >= 0
 
     # Toolchain checks ran (passed, or skipped when Node is unavailable).
     for check_id in ("dependencies", "typecheck", "build"):
@@ -100,7 +105,6 @@ def test_qa_full_report_with_browser_skips(client: TestClient):
         assert by_id[check_id]["status"] in ("passed", "skipped", "failed")
 
     assert run["passed_count"] >= 6
-    assert run["skipped_count"] >= 4
     assert run["failed_count"] == sum(
         1 for c in run["checks"] if c["status"] == "failed"
     )
