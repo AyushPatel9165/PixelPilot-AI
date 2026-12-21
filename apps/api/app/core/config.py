@@ -21,6 +21,8 @@ class Settings(BaseSettings):
         ],
     )
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+    # Server-side Figma personal access token (FIGMA_API_TOKEN env / .env).
+    figma_api_token: str | None = None
 
     model_config = SettingsConfigDict(
         env_file=API_ROOT / ".env",

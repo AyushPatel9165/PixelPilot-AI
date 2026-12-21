@@ -1,0 +1,141 @@
+"""API tests for Figma connection & file verification (Screen 5 groundwork)."""
+
+from collections.abc import Iterator
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.core.config import Settings
+from app.db.database import Database
+from app.main import create_app
+from app.services import figma_service
+from tests.conftest import valid_project_payload
+
+
+@pytest.fixture
+def token_client(database: Database) -> Iterator[TestClient]:
+    settings = Settings(
+        _env_file=None,
+        environment="test",
+        database_url=database.database_url,
+        cors_origins=[],
+        log_level="CRITICAL",
+        figma_api_token="figd_test_token",
+    )
+    app = create_app(settings=settings, database=database)
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def _create_project(client: TestClient, **overrides) -> str:
+    payload = valid_project_payload(**overrides)
+    response = client.post("/api/v1/projects", json=payload)
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+def test_connection_reports_not_configured(client: TestClient):
+    response = client.get("/api/v1/figma/connection")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["configured"] is False
+    assert body["handle"] is None
+
+
+def test_connection_returns_handle_when_configured(
+    token_client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(
+        figma_service,
+        "get_connection",
+        lambda token: {"handle": "ayush", "email": "ayush@example.com", "id": "1"},
+    )
+    response = token_client.get("/api/v1/figma/connection")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["configured"] is True
+    assert body["handle"] == "ayush"
+    # The token itself must never be echoed back.
+    assert "figd_test_token" not in response.text
+
+
+def test_verify_requires_token(client: TestClient):
+    project_id = _create_project(
+        client,
+        figma_file_url="https://www.figma.com/design/AbC123XyZ0123456789abcd/Test",
+    )
+    response = client.post(f"/api/v1/projects/{project_id}/figma/verify")
+    assert response.status_code == 409, response.text
+    assert "FIGMA_API_TOKEN" in response.json()["detail"]
+
+
+def test_verify_requires_linked_file(token_client: TestClient):
+    project_id = _create_project(token_client)
+    response = token_client.post(
+        f"/api/v1/projects/{project_id}/figma/verify"
+    )
+    assert response.status_code == 409, response.text
+    assert "Figma file" in response.json()["detail"]
+
+
+def test_verify_updates_project_metadata(
+    token_client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    project_id = _create_project(
+        token_client,
+        figma_file_url="https://www.figma.com/design/AbC123XyZ0123456789abcd/Test-File",
+    )
+    # File key derived from the URL on save.
+    stored = token_client.get(f"/api/v1/projects/{project_id}").json()
+    assert stored["figma_file_key"] == "AbC123XyZ0123456789abcd"
+
+    monkeypatch.setattr(
+        figma_service,
+        "get_file_metadata",
+        lambda token, key: {
+            "name": "Test-File",
+            "last_modified": "2026-12-21T10:00:00.000Z",
+            "version": "424242",
+            "thumbnail_url": "https://figma.thumb/x.png",
+            "role": "owner",
+        },
+    )
+    response = token_client.post(
+        f"/api/v1/projects/{project_id}/figma/verify"
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["file_key"] == "AbC123XyZ0123456789abcd"
+    assert body["file_name"] == "Test-File"
+    assert body["version"] == "424242"
+    assert body["role"] == "owner"
+
+    stored = token_client.get(f"/api/v1/projects/{project_id}").json()
+    assert stored["figma_version"] == "424242"
+    assert stored["figma_connection_status"] == "connected"
+
+
+def test_figma_api_error_returns_502(
+    token_client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    def boom(token: str):
+        raise figma_service.FigmaApiError("Figma rejected the token (403).", 403)
+
+    monkeypatch.setattr(figma_service, "get_connection", boom)
+    response = token_client.get("/api/v1/figma/connection")
+    assert response.status_code == 502, response.text
+    assert "403" in response.json()["detail"]
+
+
+def test_extract_file_key_variants():
+    assert (
+        figma_service.extract_file_key(
+            "https://www.figma.com/design/XYZ987/My-File?node-id=1-2"
+        )
+        == "XYZ987"
+    )
+    assert (
+        figma_service.extract_file_key("https://www.figma.com/file/ABC111/x")
+        == "ABC111"
+    )
+    assert figma_service.extract_file_key("https://example.com/nope") is None

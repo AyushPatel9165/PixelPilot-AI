@@ -1,0 +1,113 @@
+"""Figma connection endpoints: token status and file verification (Screen 5)."""
+
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Request
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings, get_settings
+from app.core.exceptions import (
+    FigmaSourceNotLinkedError,
+    FigmaTokenNotConfiguredError,
+    ProjectNotFoundError,
+)
+from app.db.database import get_db
+from app.models.project import Project
+from app.schemas.common import ErrorResponse
+from app.schemas.figma import FigmaConnectionRead, FigmaVerifyRead
+from app.services import figma_service
+
+router = APIRouter()
+
+CONNECTION_RESPONSES = {
+    502: {"model": ErrorResponse, "description": "Figma API unreachable or rejected the token"},
+    500: {"model": ErrorResponse, "description": "Internal database or server error"},
+}
+
+VERIFY_RESPONSES = {
+    404: {"model": ErrorResponse, "description": "Project not found"},
+    409: {
+        "model": ErrorResponse,
+        "description": "Token not configured, or no Figma file linked",
+    },
+    **CONNECTION_RESPONSES,
+}
+
+
+def _token(settings: Settings) -> str:
+    token = (settings.figma_api_token or "").strip()
+    if not token:
+        raise FigmaTokenNotConfiguredError()
+    return token
+
+
+@router.get(
+    "/figma/connection",
+    response_model=FigmaConnectionRead,
+    responses=CONNECTION_RESPONSES,
+    summary="Get the Figma API connection status",
+    description=(
+        "Reports whether FIGMA_API_TOKEN is configured and, when present, "
+        "verifies it against the Figma API (returns the account handle). "
+        "The token itself is never returned."
+    ),
+)
+def get_figma_connection(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+) -> FigmaConnectionRead:
+    raw = (settings.figma_api_token or "").strip()
+    if not raw:
+        return FigmaConnectionRead(configured=False, handle=None, email=None)
+    identity = figma_service.get_connection(raw)
+    return FigmaConnectionRead(
+        configured=True,
+        handle=identity.get("handle"),
+        email=identity.get("email"),
+    )
+
+
+@router.post(
+    "/projects/{project_id}/figma/verify",
+    response_model=FigmaVerifyRead,
+    responses=VERIFY_RESPONSES,
+    summary="Verify the linked Figma file against the Figma API",
+    description=(
+        "Fetches live metadata (name, version, last modified) for the "
+        "project's linked Figma file, updates the stored version and marks "
+        "the connection status as connected. Requires FIGMA_API_TOKEN and a "
+        "saved Figma file URL."
+    ),
+)
+def verify_figma_file(
+    project_id: UUID,
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> FigmaVerifyRead:
+    project = session.get(Project, project_id)
+    if project is None:
+        raise ProjectNotFoundError(project_id)
+
+    token = _token(settings)
+
+    file_key = project.figma_file_key
+    if not file_key and project.figma_file_url:
+        file_key = figma_service.extract_file_key(project.figma_file_url)
+    if not file_key:
+        raise FigmaSourceNotLinkedError(project_id)
+
+    metadata = figma_service.get_file_metadata(token, file_key)
+
+    project.figma_file_key = file_key
+    project.figma_version = str(metadata.get("version") or "") or None
+    project.figma_connection_status = "connected"
+    session.commit()
+
+    return FigmaVerifyRead(
+        file_key=file_key,
+        file_name=metadata.get("name"),
+        version=metadata.get("version"),
+        last_modified=metadata.get("last_modified"),
+        thumbnail_url=metadata.get("thumbnail_url"),
+        role=metadata.get("role"),
+    )

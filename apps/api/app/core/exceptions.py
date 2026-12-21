@@ -57,6 +57,27 @@ class QaRequiresGenerationError(Exception):
         )
 
 
+class FigmaTokenNotConfiguredError(Exception):
+    """Raised when a Figma call is attempted without a configured token."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Figma is not configured. Set FIGMA_API_TOKEN on the server "
+            "(apps/api/.env) and restart the API."
+        )
+
+
+class FigmaSourceNotLinkedError(Exception):
+    """Raised when a project has no linked Figma file to verify."""
+
+    def __init__(self, project_id: object) -> None:
+        self.project_id = project_id
+        super().__init__(
+            "No Figma file is linked to this project. Save a Figma file URL "
+            "first, then verify."
+        )
+
+
 class ExportRequiresGenerationError(Exception):
     """Raised when a source export is requested before generation exists."""
 
@@ -168,6 +189,32 @@ def install_exception_handlers(app: FastAPI) -> None:
                 "detail": "Design manifest data is invalid.",
                 "errors": _validation_details(exc.errors),
             },
+        )
+
+    @app.exception_handler(FigmaTokenNotConfiguredError)
+    async def figma_token_not_configured_handler(
+        request: Request,
+        exc: FigmaTokenNotConfiguredError,
+    ) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+    @app.exception_handler(FigmaSourceNotLinkedError)
+    async def figma_source_not_linked_handler(
+        request: Request,
+        exc: FigmaSourceNotLinkedError,
+    ) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+    from app.services.figma_service import FigmaApiError
+
+    @app.exception_handler(FigmaApiError)
+    async def figma_api_error_handler(
+        request: Request,
+        exc: FigmaApiError,
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=502,
+            content={"detail": str(exc)},
         )
 
     @app.exception_handler(ExportRequiresGenerationError)

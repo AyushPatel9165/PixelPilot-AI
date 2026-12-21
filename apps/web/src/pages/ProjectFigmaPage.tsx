@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
 import { updateProject } from '../api/projects'
+import { getFigmaConnection, verifyFigmaFile, type ApiFigmaConnection, type ApiFigmaVerifyResult } from '../api/figma'
 import { toApiError } from '../api/client'
 import { isValidFigmaUrl } from '../utils/projectValidation'
 import { toProjectWorkspace } from '../utils/projectApiAdapter'
@@ -11,6 +12,7 @@ import { GenerationOutput } from '../components/figma/GenerationOutput'
 import { GenerationWorkflow } from '../components/figma/GenerationWorkflow'
 import { ValidationSummary } from '../components/figma/ValidationSummary'
 import { ProjectSummaryCard } from '../components/analysis/ProjectSummaryCard'
+import { CheckCircle2, Link2, Plug, RefreshCw, Unplug } from 'lucide-react'
 import {
   createInitialGenerationConfiguration,
   createInitialGenerationWorkflow,
@@ -68,6 +70,47 @@ export function ProjectFigmaPage() {
   const [figmaConnectionStatus, setFigmaConnectionStatus] = useState(
     project.figmaConnectionStatus,
   )
+  const [apiConnection, setApiConnection] = useState<ApiFigmaConnection | null>(null)
+  const [connectionLoading, setConnectionLoading] = useState(true)
+  const [connectionError, setConnectionError] = useState('')
+  const [verifyResult, setVerifyResult] = useState<ApiFigmaVerifyResult | null>(null)
+  const [verifyBusy, setVerifyBusy] = useState(false)
+  const [verifyError, setVerifyError] = useState('')
+
+  const loadConnection = useCallback(async () => {
+    setConnectionLoading(true)
+    try {
+      const status = await getFigmaConnection()
+      setApiConnection(status)
+      setConnectionError('')
+    } catch (error) {
+      setConnectionError(toApiError(error).message)
+    } finally {
+      setConnectionLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadConnection()
+  }, [loadConnection])
+
+  async function handleVerifyFile() {
+    setVerifyBusy(true)
+    setVerifyError('')
+    setVerifyResult(null)
+    try {
+      const result = await verifyFigmaFile(project.id)
+      setVerifyResult(result)
+      setFigmaConnectionStatus('connected')
+      if (result.version) {
+        setFigmaVersion(result.version)
+      }
+    } catch (error) {
+      setVerifyError(toApiError(error).message)
+    } finally {
+      setVerifyBusy(false)
+    }
+  }
 
   const configuration = configurationState.projectId === project.id
     ? configurationState.value
@@ -282,9 +325,72 @@ export function ProjectFigmaPage() {
           Figma Generation Workspace
         </h1>
         <p className="mt-2 max-w-3xl text-sm leading-6 text-muted">
-          Configure and preview a simulated generation flow for {project.name}. This page does not connect to Figma.
+          Configure and preview a generation flow for {project.name}. API connection and file verification are live when FIGMA_API_TOKEN is configured; the generation workflow itself remains simulated.
         </p>
       </header>
+
+      <section
+        aria-labelledby="figma-connection-heading"
+        className="rounded-card border border-border bg-surface p-4 shadow-card sm:p-5"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <span className="grid size-9 shrink-0 place-items-center rounded-control bg-primary-subtle text-primary">
+              <Plug aria-hidden="true" size={17} />
+            </span>
+            <div>
+              <h2 id="figma-connection-heading" className="text-base font-semibold text-foreground">
+                Figma API connection
+              </h2>
+              <p className="mt-1 text-xs leading-5 text-muted">
+                Server-side token (FIGMA_API_TOKEN) verified against the Figma
+                API. The token never reaches this page.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {connectionLoading ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-2.5 py-1 text-[10px] font-bold tracking-wide text-muted">
+                <RefreshCw aria-hidden="true" size={11} className="animate-spin" />
+                CHECKING
+              </span>
+            ) : apiConnection?.configured ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-green-300 bg-green-50 px-2.5 py-1 text-[10px] font-bold tracking-wide text-green-900 dark:border-green-900 dark:bg-green-950/40 dark:text-green-200">
+                <CheckCircle2 aria-hidden="true" size={11} />
+                CONNECTED{apiConnection.handle ? ` · @${apiConnection.handle}` : ''}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-2.5 py-1 text-[10px] font-bold tracking-wide text-muted">
+                <Unplug aria-hidden="true" size={11} />
+                NOT CONFIGURED
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => void loadConnection()}
+              disabled={connectionLoading}
+              aria-label="Refresh Figma connection status"
+              className="grid size-8 place-items-center rounded-control border border-border text-muted hover:bg-canvas hover:text-foreground disabled:opacity-50"
+            >
+              <RefreshCw aria-hidden="true" size={14} />
+            </button>
+          </div>
+        </div>
+
+        {connectionError && (
+          <p role="alert" className="mt-3 rounded-control border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+            {connectionError}
+          </p>
+        )}
+
+        {!connectionLoading && apiConnection && !apiConnection.configured && (
+          <p className="mt-3 rounded-control border border-border bg-canvas px-3 py-2 text-xs leading-5 text-muted">
+            Add <code className="font-mono font-semibold text-foreground">FIGMA_API_TOKEN=figd_…</code>{' '}
+            to <code className="font-mono font-semibold text-foreground">apps/api/.env</code> and
+            restart the API to enable live file verification.
+          </p>
+        )}
+      </section>
 
       <section
         aria-labelledby="figma-source-heading"
@@ -352,13 +458,44 @@ export function ProjectFigmaPage() {
             Saved file key: <span className="font-mono text-foreground">{project.figmaFileKey}</span>
           </p>
         )}
-        <button
-          type="button"
-          onClick={() => void saveFigmaSource()}
-          className="mt-4 min-h-10 rounded-control bg-primary px-4 py-2 text-sm font-semibold text-white hover:bg-primary-hover dark:text-[#192233]"
-        >
-          Save Figma source
-        </button>
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => void saveFigmaSource()}
+            className="min-h-10 rounded-control bg-primary px-4 py-2 text-sm font-semibold text-white hover:bg-primary-hover dark:text-[#192233]"
+          >
+            Save Figma source
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleVerifyFile()}
+            disabled={verifyBusy || !figmaUrl.trim()}
+            className="inline-flex min-h-10 items-center gap-2 rounded-control border border-border bg-canvas px-4 py-2 text-sm font-semibold text-foreground hover:bg-surface disabled:opacity-50"
+          >
+            <Link2 aria-hidden="true" size={15} />
+            {verifyBusy ? 'Verifying…' : 'Verify file (live)'}
+          </button>
+        </div>
+
+        {verifyError && (
+          <p role="alert" className="mt-3 rounded-control border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+            {verifyError}
+          </p>
+        )}
+
+        {verifyResult && (
+          <div className="mt-3 rounded-control border border-green-300 bg-green-50 px-3 py-2.5 text-xs leading-5 text-green-900 dark:border-green-900 dark:bg-green-950/40 dark:text-green-200">
+            <p className="font-semibold">
+              Verified: {verifyResult.file_name ?? verifyResult.file_key}
+            </p>
+            <p className="mt-0.5">
+              Version {verifyResult.version ?? '—'}
+              {verifyResult.last_modified &&
+                ` · last modified ${new Date(verifyResult.last_modified).toLocaleString()}`}
+              {verifyResult.role && ` · your role: ${verifyResult.role}`}
+            </p>
+          </div>
+        )}
       </section>
 
       <div role="note" className="rounded-control border border-primary/30 bg-primary-subtle px-4 py-3">

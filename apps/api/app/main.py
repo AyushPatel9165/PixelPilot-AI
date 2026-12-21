@@ -64,6 +64,9 @@ def create_app(
     )
     app.state.settings = application_settings
     app.state.database = application_database
+    # Routes that Depend(get_settings) must receive THIS app's settings
+    # (tests build apps with custom Settings instances).
+    app.dependency_overrides[get_settings] = lambda: application_settings
     app.add_middleware(
         CORSMiddleware,
         allow_origins=application_settings.cors_origins,
