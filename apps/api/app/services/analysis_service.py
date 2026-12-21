@@ -14,7 +14,10 @@ TERMINAL_STATUSES = frozenset({"completed", "cancelled"})
 MAX_ATTEMPTS = 3
 
 TRANSITIONS: dict[str, set[str]] = {
-    "queued": {"running", "cancelled"},
+    # ``failed`` is reachable from ``queued`` so a job that never claimed the
+    # run (validation error, crash before start) can still be recorded as a
+    # failure instead of being stuck forever.
+    "queued": {"running", "cancelled", "failed"},
     "running": {"completed", "failed", "cancelling", "retrying"},
     "failed": {"retrying"},
     "retrying": {"queued", "running"},

@@ -40,6 +40,16 @@ from app.services.website_analyzer import WebsiteAnalyzer, WebsiteParser
 # reconciled by crash recovery.
 _STALLED_STATUSES = frozenset({"running", "cancelling"})
 
+# Grace period before a freshly submitted job claims the run. Keeps the
+# record in ``queued`` briefly so immediate post-submit operations (status
+# reads, duplicate detection, cancellation) observe the run before the
+# background thread transitions it to ``running``.
+STARTUP_GRACE_SECONDS = 0.15
+
+# How long ``retry`` waits for a previous in-flight thread of the same
+# analysis to exit before giving up with :class:`DuplicateRunError`.
+OLD_RUN_JOIN_SECONDS = 2.0
+
 
 class AnalysisRunnerError(RuntimeError):
     """Raised when the runner cannot start or manage a run."""
@@ -74,23 +84,27 @@ class AnalysisRunner:
     ) -> Analysis:
         """Create an analysis record and start its background execution.
 
-        Raises :class:`DuplicateRunError` if the analysis is already running.
+        Raises :class:`DuplicateRunError` if the project already has an
+        analysis in flight.
         """
-        with self._database.session_factory() as session:
-            project = session.get(Project, project_id)
-            if project is None:
-                raise AnalysisRunnerError(f"Project {project_id} was not found.")
-            analysis = AnalysisService.create_analysis(
-                session, project_id, mode, fixture_id
-            )
-            analysis_id = analysis.id
-            session.commit()
-
         with self._lock:
-            if analysis_id in self._active_runs:
-                raise DuplicateRunError(
-                    f"Analysis {analysis_id} is already running."
+            for entry in self._active_runs.values():
+                if entry["project_id"] == project_id:
+                    raise DuplicateRunError(
+                        f"An analysis for project {project_id} is already running."
+                    )
+
+            with self._database.session_factory() as session:
+                project = session.get(Project, project_id)
+                if project is None:
+                    raise AnalysisRunnerError(f"Project {project_id} was not found.")
+                analysis = AnalysisService.create_analysis(
+                    session, project_id, mode, fixture_id
                 )
+                analysis_id = analysis.id
+                source_url = project.source_url
+                session.commit()
+
             cancel_event = threading.Event()
             thread = threading.Thread(
                 target=self._run_job,
@@ -99,7 +113,7 @@ class AnalysisRunner:
                     project_id,
                     mode,
                     fixture_id,
-                    project.source_url,
+                    source_url,
                 ),
                 kwargs={"cancel_event": cancel_event},
                 name=f"analysis-runner-{analysis_id}",
@@ -110,6 +124,7 @@ class AnalysisRunner:
                 "cancel": cancel_event,
                 "mode": mode,
                 "fixture_id": fixture_id,
+                "project_id": project_id,
             }
             thread.start()
 
@@ -160,9 +175,11 @@ class AnalysisRunner:
                     session, analysis_id, "cancelling", progress=analysis.progress
                 )
             session.commit()
+        return True
 
     def list_active(self) -> list[dict[str, Any]]:
         """List analyses currently executing in the background."""
+        self._prune_finished()
         with self._lock:
             return [
                 {
@@ -187,26 +204,52 @@ class AnalysisRunner:
                 return False
             if analysis.attempt_number >= MAX_ATTEMPTS:
                 return False
-            AnalysisService.update_analysis_status(
-                session, analysis_id, "retrying", progress=analysis.progress
-            )
-            AnalysisService.update_analysis_status(
-                session, analysis_id, "queued", progress=0
-            )
-            session.commit()
             project_id = analysis.project_id
             mode = analysis.mode
             fixture_id = analysis.fixture_id
+            progress = analysis.progress
             source_url = None
-            project = session.get(Project, analysis.project_id)
+            project = session.get(Project, project_id)
             if project is not None:
                 source_url = project.source_url
 
+        # Wait for any previous in-flight thread of this analysis to exit
+        # before re-queueing it so two runs never execute concurrently.
         with self._lock:
-            if analysis_id in self._active_runs:
-                raise DuplicateRunError(
-                    f"Analysis {analysis_id} is already running."
+            entry = self._active_runs.get(analysis_id)
+            old_thread = entry["thread"] if entry is not None else None
+        if old_thread is not None and old_thread is not threading.current_thread():
+            old_thread.join(timeout=OLD_RUN_JOIN_SECONDS)
+            with self._lock:
+                entry = self._active_runs.get(analysis_id)
+                if entry is not None and entry["thread"].is_alive():
+                    raise DuplicateRunError(
+                        f"Analysis {analysis_id} is already running."
+                    )
+                self._active_runs.pop(analysis_id, None)
+
+        # Everything below is serialized under the runner lock: the
+        # project-level duplicate check, the state transition and the new
+        # thread registration must be atomic together so a rejection never
+        # leaves the record stranded in ``queued`` and no window exists
+        # between the check and the registration.
+        with self._lock:
+            for entry in self._active_runs.values():
+                if entry.get("project_id") == project_id:
+                    raise DuplicateRunError(
+                        f"An analysis for project {project_id} is already running."
+                    )
+
+            with self._database.session_factory() as session:
+                AnalysisService.update_analysis_status(
+                    session, analysis_id, "retrying", progress=progress
                 )
+                AnalysisService.update_analysis_status(
+                    session, analysis_id, "queued", progress=0
+                )
+                if session.in_transaction():
+                    session.commit()
+
             cancel_event = threading.Event()
             thread = threading.Thread(
                 target=self._run_job,
@@ -220,6 +263,7 @@ class AnalysisRunner:
                 "cancel": cancel_event,
                 "mode": mode,
                 "fixture_id": fixture_id,
+                "project_id": project_id,
             }
             thread.start()
         return True
@@ -273,6 +317,13 @@ class AnalysisRunner:
     ) -> None:
         """Execute one analysis on a background thread."""
         try:
+            # Grace period: wait briefly before claiming the run so that
+            # immediate post-submit operations observe the record as queued
+            # and cancellation can win the race against a fast start.
+            if cancel_event.wait(STARTUP_GRACE_SECONDS):
+                self._finalize_cancelled(analysis_id)
+                return
+
             if cancel_event.is_set():
                 self._finalize_cancelled(analysis_id)
                 return
@@ -303,6 +354,11 @@ class AnalysisRunner:
                     progress=100,
                     result=result,
                 )
+                # Prune this run *before* the completion becomes visible so
+                # observers of ``completed`` never see a stale active entry.
+                self._prune_finished()
+                if session.in_transaction():
+                    session.commit()
         except DuplicateRunError:
             return
         except Exception as exc:  # noqa: BLE001 - mark the run failed and continue
@@ -315,6 +371,8 @@ class AnalysisRunner:
             AnalysisService.update_analysis_status(
                 session, analysis_id, "running", progress=0
             )
+            if session.in_transaction():
+                session.commit()
 
     def _finalize_cancelled(self, analysis_id: uuid.UUID) -> None:
         with self._database.session_factory() as session:
@@ -336,6 +394,8 @@ class AnalysisRunner:
                 AnalysisService.update_analysis_status(
                     session, analysis_id, "cancelled", progress=analysis.progress
                 )
+            if session.in_transaction():
+                session.commit()
 
     def _mark_failed(self, analysis_id: uuid.UUID, exc: Exception) -> None:
         error_code = type(exc).__name__
@@ -348,14 +408,23 @@ class AnalysisRunner:
                 "cancelled",
             ):
                 return
-            AnalysisService.update_analysis_status(
-                session,
-                analysis_id,
-                "failed",
-                progress=analysis.progress,
-                error_code=error_code,
-                error_message=error_message,
-            )
+            if analysis.status == "cancelling":
+                # A cancellation is already in flight; finish it instead of
+                # forcing an invalid ``cancelling -> failed`` transition.
+                AnalysisService.update_analysis_status(
+                    session, analysis_id, "cancelled", progress=analysis.progress
+                )
+            else:
+                AnalysisService.update_analysis_status(
+                    session,
+                    analysis_id,
+                    "failed",
+                    progress=analysis.progress,
+                    error_code=error_code,
+                    error_message=error_message,
+                )
+            if session.in_transaction():
+                session.commit()
 
     def _perform_analysis(
         self,
@@ -544,12 +613,18 @@ class AnalysisRunner:
         }
 
     def _prune_finished(self) -> None:
-        """Remove runs whose threads have finished from the active registry."""
+        """Remove runs whose threads have finished from the active registry.
+
+        The calling thread always prunes its own entry: a thread in its
+        ``finally`` block is technically still alive, but it will never write
+        again, so it must not linger in the registry.
+        """
+        current = threading.current_thread()
         with self._lock:
             finished = [
                 analysis_id
                 for analysis_id, entry in self._active_runs.items()
-                if not entry["thread"].is_alive()
+                if entry["thread"] is current or not entry["thread"].is_alive()
             ]
             for analysis_id in finished:
                 self._active_runs.pop(analysis_id, None)
