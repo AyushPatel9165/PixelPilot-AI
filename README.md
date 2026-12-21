@@ -18,6 +18,96 @@ Local-first, zero-cost storage: FastAPI + SQLite backend, React/Vite/TypeScript/
 | 9 | Agent Activity (real aggregated timeline) | `/projects/:id/activity` |
 | 10 | Export & Delivery (source ZIP + JSON archive) | `/projects/:id/export` |
 
+## Architecture
+
+```mermaid
+flowchart TB
+    subgraph WEB["Frontend — apps/web (React 19 · Vite · TypeScript · Tailwind)"]
+        direction LR
+        PAGES["10 screens<br/>Dashboard · Create · Analysis · Design System · Figma<br/>Code · QA · Preview · Activity · Export"]
+        CLIENT["API client<br/>polling for background jobs"]
+        PAGES --> CLIENT
+    end
+
+    subgraph API["Backend — apps/api (FastAPI · Pydantic)"]
+        direction TB
+        ROUTES["REST layer  /api/v1<br/>projects · analyses · manifests · generations · qa<br/>preview · export · activity · stats · figma"]
+        SERVICES["Domain services<br/>website_analyzer (SSRF-guarded) · design_system<br/>code_generator · figma_service · stats/activity"]
+        JOBS["Background runners<br/>AnalysisRunner · QARunner<br/>status machine: queued → running → completed/failed<br/>startup recovery marks stalled jobs failed"]
+        ROUTES --> SERVICES
+        SERVICES --> JOBS
+    end
+
+    subgraph STORE["Local storage — zero-cost, local-first"]
+        direction TB
+        DB[("SQLite · pixelpilot.db<br/>projects · analyses · design_manifests<br/>generation_runs · qa_runs")]
+        FS[("data/generated/project-id/<br/>runnable Vite app source + dist build")]
+    end
+
+    EXT[("External systems<br/>Figma REST API — connection + file verify<br/>target websites — SSRF-guarded fetch")]
+
+    CLIENT -->|"JSON over /api/v1<br/>(vite proxy in dev · nginx in Docker)"| ROUTES
+    SERVICES --> DB
+    SERVICES --> FS
+    SERVICES -.->|"read-only"| EXT
+```
+
+**Layers, top to bottom:**
+
+| Layer | Technology | Responsibility |
+|---|---|---|
+| Frontend | React 19 + Vite + TS + Tailwind | 10 screens, polling UIs for background jobs, viewport preview |
+| REST API | FastAPI + Pydantic (strict schemas) | Validation, status codes (202/409/404 semantics), OpenAPI at `/docs` |
+| Domain services | Pure Python | Analysis, manifest projection, code generation, Figma client, stats |
+| Background runners | Threads + SQLite status machine | Long jobs (analysis, QA) with cancel/retry, one active run per project |
+| Storage | SQLite + local filesystem | All artifacts local; nothing leaves the machine except listed externals |
+
+## Workflow
+
+The delivery pipeline — every arrow is a real API transition:
+
+```mermaid
+flowchart LR
+    S1["<b>1 · Website Analysis</b><br/>live URL or fixture<br/>SSRF-guarded fetch<br/>→ AnalysisResult"] --> S2["<b>2 · Design System</b><br/>manifest v1..n from analysis<br/>observed / inferred provenance<br/>content-hash dedup"]
+    S2 --> S3["<b>3 · Figma</b><br/>token connection<br/>live file verify<br/>version persisted"]
+    S2 --> S4["<b>4 · Code Generation</b><br/>manifest → Vite React app<br/>tokens · components · pages<br/>→ GenerationRun (16 files)"]
+    S4 --> S5["<b>5 · Validation & QA</b><br/>13 checks (structure → build)<br/>auto-fix ≤ 2 attempts, logged<br/>honest browser skips"]
+    S5 --> S6["<b>6 · Live Preview</b><br/>built dist served<br/>1440 / 768 / 390 viewports"]
+    S5 --> S7["<b>7 · Export & Delivery</b><br/>source.zip · archive.json<br/>git push steps"]
+    S8["<b>Agent Activity</b><br/>timeline aggregated from<br/>all persisted stage records"] -.-> S1
+    S8 -.-> S2
+    S8 -.-> S4
+    S8 -.-> S5
+    S9["<b>Dashboard</b><br/>workflow metrics<br/>GET /stats/dashboard"] -.-> S8
+```
+
+### Stage reference
+
+| # | Stage | Endpoint | Service | Artifact | Execution |
+|---|-------|----------|---------|----------|-----------|
+| 1 | Website Analysis | `POST /analyses` | `analysis_runner` + `website_analyzer` | `AnalysisResult` observations | background thread, poll status |
+| 2 | Design System | `POST /manifests/generate` | `design_manifest_service` | `DesignManifest` v1..n | synchronous |
+| 3 | Figma verify | `POST /figma/verify` | `figma_service` (REST) | file metadata + `connected` status | synchronous + HTTP |
+| 4 | Code Generation | `POST /generation` | `code_generator` | 16-file Vite app + run record | synchronous |
+| 5 | Validation & QA | `POST /qa` | `qa_runner` | 13-check report + auto-fix log | background thread, poll status |
+| 6 | Live Preview | `GET /preview/` | static file server | `dist/` (SPA + hashed assets) | on demand |
+| 7 | Export & Delivery | `GET /export/…` | zipfile / json builders | `source.zip`, `archive.json` | on demand |
+| — | Agent Activity | `GET /activity` | `activity_service` | newest-first event feed | derived |
+| — | Dashboard metrics | `GET /stats/dashboard` | `stats_service` | aggregate counters | derived |
+
+### Design principles
+
+- **Explicit status machines** — every job moves `queued → running → completed/failed`;
+  startup recovery marks anything stalled by a crash as `failed` (never stuck).
+- **Bounded autonomy** — auto-fix loops capped at 2 attempts with a full log,
+  analysis retries capped at 3, browser checks skip with reasons instead of faking passes.
+- **Determinism** — manifest generation dedups by content hash; code generation is a
+  pure projection of manifest + analysis (same inputs → same files).
+- **Honest provenance** — observed vs inferred vs unavailable values are labelled
+  everywhere; fallback tokens are disclosed in the generated README.
+- **Security boundaries** — SSRF guard on fetches, path confinement on preview
+  assets, tokens stay server-side in git-ignored `.env`.
+
 ## Quick start (local)
 
 ```bash
