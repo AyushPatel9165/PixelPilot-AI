@@ -57,6 +57,17 @@ class QaRequiresGenerationError(Exception):
         )
 
 
+class ExportRequiresGenerationError(Exception):
+    """Raised when a source export is requested before generation exists."""
+
+    def __init__(self, project_id: object) -> None:
+        self.project_id = project_id
+        super().__init__(
+            "No generated source exists yet. Run code generation first, "
+            "then export."
+        )
+
+
 class PreviewRequiresBuildError(Exception):
     """Raised when Live Preview is requested before a build exists."""
 
@@ -158,6 +169,13 @@ def install_exception_handlers(app: FastAPI) -> None:
                 "errors": _validation_details(exc.errors),
             },
         )
+
+    @app.exception_handler(ExportRequiresGenerationError)
+    async def export_requires_generation_handler(
+        request: Request,
+        exc: ExportRequiresGenerationError,
+    ) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
 
     @app.exception_handler(PreviewRequiresBuildError)
     async def preview_requires_build_handler(

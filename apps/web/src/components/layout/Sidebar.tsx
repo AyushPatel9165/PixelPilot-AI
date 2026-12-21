@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   Sparkles,
   Monitor,
+  PackageCheck,
 } from 'lucide-react'
 
 interface SidebarProps {
@@ -40,6 +41,7 @@ export function Sidebar({ mobile = false, onNavigate }: SidebarProps) {
           { label: 'Validation & QA', to: `/projects/${encodeURIComponent(projectId)}/qa`, icon: ShieldCheck },
           { label: 'Live preview', to: `/projects/${encodeURIComponent(projectId)}/preview`, icon: Monitor },
           { label: 'Agent activity', to: `/projects/${encodeURIComponent(projectId)}/activity`, icon: Activity },
+          { label: 'Export & delivery', to: `/projects/${encodeURIComponent(projectId)}/export`, icon: PackageCheck },
         ]
       : []),
   ]
