@@ -77,6 +77,7 @@ class Database:
         from app.models.project import Project  # noqa: F401
         from app.models.design_manifest import DesignManifest  # noqa: F401
         from app.models.analysis import Analysis  # noqa: F401
+        from app.models.generation import GenerationRun  # noqa: F401
 
         self._migrate_project_schema()
         Base.metadata.create_all(bind=self.engine)

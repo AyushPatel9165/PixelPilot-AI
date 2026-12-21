@@ -39,6 +39,13 @@ class DesignManifestValidationError(Exception):
         super().__init__("The design manifest is invalid.")
 
 
+class GenerationRunNotFoundError(Exception):
+    def __init__(self, project_id: object, run_id: object) -> None:
+        self.project_id = project_id
+        self.run_id = run_id
+        super().__init__("The generation run was not found.")
+
+
 class DesignSystemRequiresAnalysisError(Exception):
     """Raised when design-system generation has no completed analysis."""
 
@@ -112,6 +119,16 @@ def install_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=404,
             content={"detail": "Design manifest not found."},
+        )
+
+    @app.exception_handler(GenerationRunNotFoundError)
+    async def generation_run_not_found_handler(
+        request: Request,
+        exc: GenerationRunNotFoundError,
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=404,
+            content={"detail": "Generation run not found."},
         )
 
     @app.exception_handler(DesignSystemRequiresAnalysisError)

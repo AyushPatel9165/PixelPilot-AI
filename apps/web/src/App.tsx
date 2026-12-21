@@ -4,11 +4,11 @@ import { CreateProjectPage } from './pages/CreateProjectPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { NotFoundPage } from './pages/NotFoundPage'
 import { ProjectAnalysisPage } from './pages/ProjectAnalysisPage'
+import { ProjectCodeGenerationPage } from './pages/ProjectCodeGenerationPage'
 import { ProjectDesignSystemPage } from './pages/ProjectDesignSystemPage'
 import { ProjectFigmaPage } from './pages/ProjectFigmaPage'
 import { ProjectOverviewPage } from './pages/ProjectOverviewPage'
 import { ProjectWorkspaceLayout } from './pages/ProjectWorkspaceLayout'
-import { WorkflowPlaceholderPage } from './pages/WorkflowPlaceholderPage'
 import { ThemeProvider } from './providers/ThemeProvider'
 
 export default function App() {
@@ -27,7 +27,7 @@ export default function App() {
               <Route path="figma" element={<ProjectFigmaPage />} />
               <Route
                 path="code"
-                element={<WorkflowPlaceholderPage stage="Code generation" />}
+                element={<ProjectCodeGenerationPage />}
               />
             </Route>
             <Route path="*" element={<NotFoundPage />} />

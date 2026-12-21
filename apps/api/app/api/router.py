@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.api.routes import analyses, design_manifests, projects
+from app.api.routes import analyses, design_manifests, generations, projects
 
 api_router = APIRouter()
 api_router.include_router(projects.router, prefix="/projects", tags=["projects"])
@@ -13,4 +13,9 @@ api_router.include_router(
     analyses.router,
     prefix="/projects",
     tags=["analyses"],
+)
+api_router.include_router(
+    generations.router,
+    prefix="/projects",
+    tags=["generations"],
 )
