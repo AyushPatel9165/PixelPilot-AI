@@ -57,6 +57,26 @@ class QaRequiresGenerationError(Exception):
         )
 
 
+class PreviewRequiresBuildError(Exception):
+    """Raised when Live Preview is requested before a build exists."""
+
+    def __init__(self, project_id: object) -> None:
+        self.project_id = project_id
+        super().__init__(
+            "The application has not been built yet. Run Validation & QA "
+            "to build it, then open Live Preview."
+        )
+
+
+class AssetNotFoundError(Exception):
+    """Raised when a preview asset cannot be located inside the build."""
+
+    def __init__(self, project_id: object, asset_path: object) -> None:
+        self.project_id = project_id
+        self.asset_path = asset_path
+        super().__init__("The requested preview asset was not found.")
+
+
 class QANotFoundError(Exception):
     """Raised when a QA run cannot be located for the project."""
 
@@ -138,6 +158,20 @@ def install_exception_handlers(app: FastAPI) -> None:
                 "errors": _validation_details(exc.errors),
             },
         )
+
+    @app.exception_handler(PreviewRequiresBuildError)
+    async def preview_requires_build_handler(
+        request: Request,
+        exc: PreviewRequiresBuildError,
+    ) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+    @app.exception_handler(AssetNotFoundError)
+    async def asset_not_found_handler(
+        request: Request,
+        exc: AssetNotFoundError,
+    ) -> JSONResponse:
+        return JSONResponse(status_code=404, content={"detail": str(exc)})
 
     @app.exception_handler(QANotFoundError)
     async def qa_not_found_handler(

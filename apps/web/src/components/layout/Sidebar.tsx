@@ -9,6 +9,7 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Monitor,
 } from 'lucide-react'
 
 interface SidebarProps {
@@ -37,6 +38,7 @@ export function Sidebar({ mobile = false, onNavigate }: SidebarProps) {
           { label: 'Figma generation', to: `/projects/${encodeURIComponent(projectId)}/figma`, icon: Figma },
           { label: 'Code generation', to: `/projects/${encodeURIComponent(projectId)}/code`, icon: Code2 },
           { label: 'Validation & QA', to: `/projects/${encodeURIComponent(projectId)}/qa`, icon: ShieldCheck },
+          { label: 'Live preview', to: `/projects/${encodeURIComponent(projectId)}/preview`, icon: Monitor },
         ]
       : []),
   ]

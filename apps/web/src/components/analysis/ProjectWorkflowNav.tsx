@@ -5,6 +5,7 @@ import {
   Palette,
   Search,
   ShieldCheck,
+  Monitor,
 } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 
@@ -25,7 +26,9 @@ export function ProjectWorkflowNav({ projectId }: ProjectWorkflowNavProps) {
           ? 'figma'
           : pathname.endsWith('/qa')
             ? 'qa'
-            : pathname.endsWith('/code')
+            : pathname.endsWith('/preview')
+              ? 'preview'
+              : pathname.endsWith('/code')
               ? 'code'
               : 'code'
 
@@ -36,6 +39,7 @@ export function ProjectWorkflowNav({ projectId }: ProjectWorkflowNavProps) {
     { id: 'figma', label: 'Figma Generation', to: `${projectPath}/figma`, icon: Figma },
     { id: 'code', label: 'Code Generation', to: `${projectPath}/code`, icon: Code2 },
     { id: 'qa', label: 'Validation & QA', to: `${projectPath}/qa`, icon: ShieldCheck },
+    { id: 'preview', label: 'Live Preview', to: `${projectPath}/preview`, icon: Monitor },
   ]
 
   return (

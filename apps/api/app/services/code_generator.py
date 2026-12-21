@@ -169,6 +169,7 @@ def _build_vite_config() -> str:
 import { defineConfig } from 'vite'
 
 export default defineConfig({
+  base: './',
   plugins: [react()],
   server: { host: '0.0.0.0' },
 })
@@ -490,14 +491,14 @@ def _build_app_tsx(
         f'          <Link className="px-3 py-2 text-sm font-medium hover:underline" to="{path}">{_jsx_escape(label)}</Link>'
         for _, path, label in pages
     )
-    return f"""import {{ BrowserRouter, Link, Route, Routes }} from 'react-router-dom'
+    return f"""import {{ HashRouter, Link, Route, Routes }} from 'react-router-dom'
 {imports}
 
 const siteTitle = {_ts_string(site_title)}
 
 export default function App() {{
   return (
-    <BrowserRouter>
+    <HashRouter>
       <nav className="border-b border-black/10 bg-white/60 px-4 py-2 dark:border-white/10 dark:bg-black/20">
         <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-1">
           <span className="mr-3 text-sm font-bold">{{siteTitle}}</span>
@@ -507,7 +508,7 @@ export default function App() {{
       <Routes>
 {routes}
       </Routes>
-    </BrowserRouter>
+    </HashRouter>
   )
 }}
 """
