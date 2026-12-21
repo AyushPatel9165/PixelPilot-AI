@@ -340,6 +340,17 @@ class AnalysisRunner:
                 self._finalize_cancelled(analysis_id)
                 return
 
+            # Progress checkpoint so pollers observe the run advancing
+            # while the result is being validated and persisted.
+            with self._database.session_factory() as session:
+                checkpoint = AnalysisService.get_analysis(session, analysis_id)
+                if checkpoint is not None and checkpoint.status == "running":
+                    AnalysisService.update_analysis_status(
+                        session, analysis_id, "running", progress=75
+                    )
+                    if session.in_transaction():
+                        session.commit()
+
             AnalysisResult.model_validate(result)
 
             with self._database.session_factory() as session:

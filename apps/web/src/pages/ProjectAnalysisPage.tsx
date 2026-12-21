@@ -1,21 +1,37 @@
-import { useEffect, useState } from 'react'
-import { CheckCircle2 } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { CheckCircle2, RefreshCw } from 'lucide-react'
 import { useLocation, useOutletContext } from 'react-router-dom'
+import { cancelAnalysis, createAnalysis, getAnalysis, listAnalyses, retryAnalysis } from '../api/analyses'
+import { toApiError } from '../api/client'
 import { AnalysisSectionGrid } from '../components/analysis/AnalysisSectionGrid'
 import { AnalysisStatusPanel } from '../components/analysis/AnalysisStatusPanel'
 import { ProjectSummaryCard } from '../components/analysis/ProjectSummaryCard'
-import type {
-  AnalysisDemoOutcome,
-  AnalysisWorkflowStatus,
+import {
+  ACTIVE_ANALYSIS_STATUSES,
+  type ApiAnalysis,
+  type ApiAnalysisStatus,
+  type AnalysisWorkflowStatus,
 } from '../types/analysis'
 import type { ProjectWorkspace } from '../types/project'
 import { isProjectCreatedLocationState } from '../types/project'
 
-interface WorkflowState {
-  projectId: string
-  status: AnalysisWorkflowStatus
-  progress: number
-  outcome: AnalysisDemoOutcome
+const POLL_INTERVAL_MS = 400
+const MAX_ATTEMPTS = 3
+
+function toWorkflowStatus(status: ApiAnalysisStatus | null): AnalysisWorkflowStatus {
+  switch (status) {
+    case 'queued':
+    case 'running':
+    case 'retrying':
+    case 'cancelling':
+      return 'analyzing'
+    case 'completed':
+      return 'completed'
+    case 'failed':
+      return 'failed'
+    default:
+      return 'not-started'
+  }
 }
 
 export function ProjectAnalysisPage() {
@@ -24,64 +40,124 @@ export function ProjectAnalysisPage() {
   const createdInThisNavigation =
     isProjectCreatedLocationState(navigationState) &&
     navigationState.projectName === project.name
-  const [workflow, setWorkflow] = useState<WorkflowState>({
-    projectId: project.id,
-    status: 'not-started',
-    progress: 0,
-    outcome: 'completed',
-  })
 
-  const currentWorkflow = workflow.projectId === project.id
-    ? workflow
-    : {
-        projectId: project.id,
-        status: 'not-started' as const,
-        progress: 0,
-        outcome: 'completed' as const,
-      }
+  const [analysis, setAnalysis] = useState<ApiAnalysis | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const pollRef = useRef<number | null>(null)
+
+  const hasUrl = Boolean(project.websiteUrl?.trim())
+  const sourceKind: 'url' | 'fixture' = hasUrl ? 'url' : 'fixture'
+  const sourceLabel = hasUrl ? project.websiteUrl.trim() : 'landing-v1 (bundled fixture)'
+
+  const status = analysis ? toWorkflowStatus(analysis.status) : 'not-started'
+  const isActive = analysis
+    ? ACTIVE_ANALYSIS_STATUSES.includes(analysis.status)
+    : false
+
+  const loadLatest = useCallback(async () => {
+    try {
+      const response = await listAnalyses(project.id, 1, 1)
+      setAnalysis(response.items[0] ?? null)
+      setActionError(null)
+    } catch (error) {
+      setActionError(toApiError(error).message)
+    } finally {
+      setLoading(false)
+    }
+  }, [project.id])
 
   useEffect(() => {
-    if (currentWorkflow.status !== 'analyzing') {
+    setLoading(true)
+    void loadLatest()
+  }, [loadLatest])
+
+  // Poll the current analysis while the job is active.
+  useEffect(() => {
+    if (!analysis || !isActive) {
+      if (pollRef.current !== null) {
+        window.clearInterval(pollRef.current)
+        pollRef.current = null
+      }
       return
     }
 
-    const finalStatus = currentWorkflow.outcome
-    let progress = 0
-    const timer = window.setInterval(() => {
-      progress = Math.min(progress + 20, 100)
-      setWorkflow((current) => {
-        if (current.projectId !== project.id || current.status !== 'analyzing') {
-          return current
-        }
+    pollRef.current = window.setInterval(() => {
+      void getAnalysis(project.id, analysis.id)
+        .then((fresh) => setAnalysis(fresh))
+        .catch(() => {
+          // Transient poll failures are ignored; the next tick retries.
+        })
+    }, POLL_INTERVAL_MS)
 
-        return {
-          ...current,
-          progress,
-          status: progress === 100 ? finalStatus : current.status,
-        }
-      })
-    }, 220)
+    return () => {
+      if (pollRef.current !== null) {
+        window.clearInterval(pollRef.current)
+        pollRef.current = null
+      }
+    }
+  }, [analysis, isActive, project.id])
 
-    return () => window.clearInterval(timer)
-  }, [currentWorkflow.outcome, currentWorkflow.status, project.id])
-
-  function prepareDemo() {
-    setWorkflow({
-      projectId: project.id,
-      status: 'ready',
-      progress: 0,
-      outcome: 'completed',
-    })
+  async function runAnalysis() {
+    setBusy(true)
+    setActionError(null)
+    try {
+      const created = await createAnalysis(
+        project.id,
+        hasUrl
+          ? { mode: 'restricted_live', fixture_id: null }
+          : { mode: 'fixture', fixture_id: 'landing-v1' },
+      )
+      setAnalysis(created)
+    } catch (error) {
+      setActionError(toApiError(error).message)
+    } finally {
+      setBusy(false)
+    }
   }
 
-  function startDemo(outcome: AnalysisDemoOutcome) {
-    setWorkflow({
-      projectId: project.id,
-      status: 'analyzing',
-      progress: 0,
-      outcome,
-    })
+  async function cancelCurrent() {
+    if (!analysis) return
+    setBusy(true)
+    setActionError(null)
+    try {
+      const updated = await cancelAnalysis(project.id, analysis.id)
+      setAnalysis(updated)
+    } catch (error) {
+      setActionError(toApiError(error).message)
+    } finally {
+      setBusy(false)
+    }
   }
+
+  async function retryCurrent() {
+    if (!analysis) return
+    setBusy(true)
+    setActionError(null)
+    try {
+      const updated = await retryAnalysis(project.id, analysis.id)
+      setAnalysis(updated)
+    } catch (error) {
+      setActionError(toApiError(error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const canRetry = analysis
+    ? analysis.status === 'failed' && analysis.attempt_number < MAX_ATTEMPTS
+    : false
+
+  const progress = analysis
+    ? analysis.status === 'queued'
+      ? 5
+      : analysis.status === 'retrying'
+        ? 10
+        : analysis.status === 'cancelling'
+          ? Math.max(analysis.progress, 90)
+          : analysis.progress
+    : 0
 
   return (
     <div className="space-y-5">
@@ -93,8 +169,8 @@ export function ProjectAnalysisPage() {
         >
           <CheckCircle2 aria-hidden="true" size={18} className="mt-0.5 shrink-0" />
           <p>
-            <span className="font-semibold">{project.name}</span> was saved to the project database.
-            Website analysis has not started.
+            <span className="font-semibold">{project.name}</span> was saved to the project
+            database. Start the analysis when you are ready.
           </p>
         </div>
       )}
@@ -107,29 +183,79 @@ export function ProjectAnalysisPage() {
           Website Analysis
         </h1>
         <p className="mt-2 max-w-3xl text-sm leading-6 text-muted">
-          Review the saved project setup and preview the analysis workspace. No website is being inspected in this phase.
+          Fetch the reference source, extract its structure, palette, typography and
+          components, and persist the result for the design-system and code-generation
+          stages.
         </p>
       </header>
 
-      <div className="rounded-control border border-primary/30 bg-primary-subtle px-4 py-3">
-        <p className="text-xs font-bold tracking-wide text-foreground">PROTOTYPE · NO LIVE ANALYSIS</p>
-        <p className="mt-1 text-xs leading-5 text-muted">
-          Workflow progress is simulated locally. Any completed sections are clearly marked DEMO and are not findings about this project.
-        </p>
-      </div>
+      {actionError && (
+        <div
+          role="alert"
+          className="rounded-control border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <p className="break-words">{actionError}</p>
+            <button
+              type="button"
+              onClick={() => void loadLatest()}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-control border border-red-300 px-2.5 py-1 text-xs font-semibold hover:bg-red-100 dark:border-red-900 dark:hover:bg-red-950"
+            >
+              <RefreshCw aria-hidden="true" size={13} />
+              Refresh
+            </button>
+          </div>
+        </div>
+      )}
 
       <ProjectSummaryCard project={project} />
 
-      <AnalysisStatusPanel
-        status={currentWorkflow.status}
-        progress={currentWorkflow.progress}
-        onPrepare={prepareDemo}
-        onRunDemo={() => startDemo('completed')}
-        onPreviewFailure={() => startDemo('failed')}
-        onRetry={() => startDemo('completed')}
-      />
+      {loading ? (
+        <section
+          aria-busy="true"
+          className="rounded-card border border-border bg-surface p-6 shadow-card"
+        >
+          <p className="flex items-center gap-2 text-sm text-muted">
+            <RefreshCw aria-hidden="true" size={15} className="animate-spin" />
+            Loading analysis state…
+          </p>
+        </section>
+      ) : (
+        <AnalysisStatusPanel
+          status={status}
+          progress={progress}
+          sourceLabel={sourceLabel}
+          sourceKind={sourceKind}
+          errorMessage={
+            analysis?.status === 'failed'
+              ? analysis.error_message ||
+                `${analysis.error_code ?? 'Unknown error'}: the analysis job failed.`
+              : null
+          }
+          canRetry={canRetry}
+          onRun={() => void runAnalysis()}
+          onCancel={() => void cancelCurrent()}
+          onRetry={() => void retryCurrent()}
+          busy={busy}
+        />
+      )}
 
-      <AnalysisSectionGrid completed={currentWorkflow.status === 'completed'} />
+      {analysis && analysis.status === 'cancelled' && (
+        <div
+          role="status"
+          className="rounded-control border border-border bg-canvas px-4 py-3 text-sm text-muted"
+        >
+          The previous run was cancelled. Start a new analysis whenever you are ready.
+        </div>
+      )}
+
+      {analysis?.attempt_number && analysis.attempt_number > 1 && (
+        <p className="text-xs text-muted">
+          Attempt {analysis.attempt_number} of {MAX_ATTEMPTS}.
+        </p>
+      )}
+
+      <AnalysisSectionGrid result={analysis?.result ?? null} />
     </div>
   )
 }

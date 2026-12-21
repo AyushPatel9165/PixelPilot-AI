@@ -5,26 +5,31 @@ import {
   LoaderCircle,
   Play,
   RotateCcw,
-  Sparkles,
+  Square,
 } from 'lucide-react'
 import type { AnalysisWorkflowStatus } from '../../types/analysis'
 
 interface AnalysisStatusPanelProps {
   status: AnalysisWorkflowStatus
   progress: number
-  onPrepare: () => void
-  onRunDemo: () => void
-  onPreviewFailure: () => void
+  /** What will be / was analyzed: a URL, a fixture id, or null. */
+  sourceLabel: string | null
+  sourceKind: 'url' | 'fixture' | null
+  errorMessage?: string | null
+  canRetry: boolean
+  onRun: () => void
+  onCancel: () => void
   onRetry: () => void
+  busy?: boolean
 }
 
 const buttonClassName =
   'inline-flex min-h-10 items-center justify-center gap-2 rounded-control bg-primary px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary dark:text-[#192233]'
 
+const secondaryButtonClassName =
+  'inline-flex min-h-10 items-center justify-center gap-2 rounded-control border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-canvas focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary'
+
 function StatusIcon({ status }: { status: AnalysisWorkflowStatus }) {
-  if (status === 'ready') {
-    return <Sparkles aria-hidden="true" size={18} />
-  }
   if (status === 'analyzing') {
     return <LoaderCircle aria-hidden="true" size={18} className="animate-spin" />
   }
@@ -34,6 +39,9 @@ function StatusIcon({ status }: { status: AnalysisWorkflowStatus }) {
   if (status === 'failed') {
     return <AlertCircle aria-hidden="true" size={18} />
   }
+  if (status === 'ready') {
+    return <Play aria-hidden="true" size={18} />
+  }
   return <CircleDashed aria-hidden="true" size={18} />
 }
 
@@ -42,13 +50,13 @@ function getStatusLabel(status: AnalysisWorkflowStatus) {
     case 'ready':
       return 'Ready to analyze'
     case 'analyzing':
-      return 'Simulated analysis in progress'
+      return 'Analysis in progress'
     case 'completed':
-      return 'Completed · Demo data'
+      return 'Analysis complete'
     case 'failed':
-      return 'Failed · Simulated'
+      return 'Analysis failed'
     default:
-      return 'Not started'
+      return 'No analysis yet'
   }
 }
 
@@ -59,7 +67,7 @@ function getStatusTone(status: AnalysisWorkflowStatus) {
   if (status === 'failed') {
     return 'border-red-300 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200'
   }
-  if (status === 'ready') {
+  if (status === 'analyzing') {
     return 'border-primary/30 bg-primary-subtle text-foreground'
   }
   return 'border-border bg-canvas text-foreground'
@@ -68,11 +76,21 @@ function getStatusTone(status: AnalysisWorkflowStatus) {
 export function AnalysisStatusPanel({
   status,
   progress,
-  onPrepare,
-  onRunDemo,
-  onPreviewFailure,
+  sourceLabel,
+  sourceKind,
+  errorMessage,
+  canRetry,
+  onRun,
+  onCancel,
   onRetry,
+  busy = false,
 }: AnalysisStatusPanelProps) {
+  const sourceDescription = sourceKind === 'url' && sourceLabel
+    ? `Target: ${sourceLabel}`
+    : sourceKind === 'fixture'
+      ? `Sample source: ${sourceLabel ?? 'fixture'}`
+      : 'No website URL on this project yet.'
+
   return (
     <section
       aria-labelledby="analysis-status-heading"
@@ -86,11 +104,11 @@ export function AnalysisStatusPanel({
             {getStatusLabel(status)}
           </h2>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-            {status === 'not-started' && 'No analysis has started. Review the saved project setup to enter the demo workflow.'}
-            {status === 'ready' && 'The project has a saved reference. This preview will only show simulated states and illustrative demo content.'}
-            {status === 'analyzing' && 'A local progress animation is running. No website, browser, backend, or AI service is being contacted.'}
-            {status === 'completed' && 'The demo preview is complete. The sections below contain illustrative content, not findings about your source.'}
-            {status === 'failed' && 'This failure state is simulated for preview only. It does not indicate a problem with your website or project.'}
+            {status === 'not-started' && `${sourceDescription} Run the analysis to extract structure, colors, typography and components from the source.`}
+            {status === 'ready' && sourceDescription}
+            {status === 'analyzing' && 'The backend is fetching and parsing the source. Progress updates come from the analysis job itself.'}
+            {status === 'completed' && 'The result below was produced by the analysis engine from the actual source. Every value carries provenance metadata.'}
+            {status === 'failed' && 'The analysis job reported a failure. Review the error below, then retry.'}
           </p>
         </div>
 
@@ -103,61 +121,90 @@ export function AnalysisStatusPanel({
       {status === 'analyzing' && (
         <div className="mt-5">
           <div className="mb-2 flex items-center justify-between gap-3 text-xs text-muted">
-            <span>Simulated demo progress</span>
+            <span>Job progress</span>
             <span>{progress}%</span>
           </div>
           <div
             role="progressbar"
-            aria-label="Simulated analysis progress"
+            aria-label="Analysis progress"
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={progress}
             className="h-2 overflow-hidden rounded-full bg-canvas"
           >
             <div
-              className="h-full rounded-full bg-primary transition-[width] duration-200"
+              className="h-full rounded-full bg-primary transition-[width] duration-300"
               style={{ width: `${progress}%` }}
             />
           </div>
         </div>
       )}
 
+      {status === 'failed' && errorMessage && (
+        <div
+          role="alert"
+          className="mt-5 rounded-control border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+        >
+          <p className="font-semibold">Error details</p>
+          <p className="mt-1 break-words leading-5">{errorMessage}</p>
+        </div>
+      )}
+
       <div className="mt-5 flex flex-col gap-3 border-t border-border pt-4 sm:flex-row sm:items-center">
-        {status === 'not-started' && (
-          <button type="button" onClick={onPrepare} className={buttonClassName}>
-            Review setup
+        {(status === 'not-started' || status === 'ready') && (
+          <button
+            type="button"
+            onClick={onRun}
+            disabled={busy}
+            className={buttonClassName}
+          >
+            <Play aria-hidden="true" size={16} />
+            {sourceKind === 'url' ? 'Run website analysis' : 'Run sample fixture analysis'}
           </button>
         )}
-        {status === 'ready' && (
-          <>
-            <button type="button" onClick={onRunDemo} className={buttonClassName}>
-              <Play aria-hidden="true" size={16} />
-              Run demo preview
-            </button>
-            <button
-              type="button"
-              onClick={onPreviewFailure}
-              className="inline-flex min-h-10 items-center justify-center rounded-control border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-canvas"
-            >
-              Preview simulated failure
-            </button>
-          </>
+        {status === 'analyzing' && (
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={busy}
+            className={secondaryButtonClassName}
+          >
+            <Square aria-hidden="true" size={14} />
+            Cancel analysis
+          </button>
         )}
         {status === 'completed' && (
-          <button type="button" onClick={onRunDemo} className={buttonClassName}>
+          <button
+            type="button"
+            onClick={onRun}
+            disabled={busy}
+            className={buttonClassName}
+          >
             <RotateCcw aria-hidden="true" size={16} />
-            Run demo again
+            Run analysis again
           </button>
         )}
         {status === 'failed' && (
-          <button type="button" onClick={onRetry} className={buttonClassName}>
-            <RotateCcw aria-hidden="true" size={16} />
-            Retry demo analysis
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={canRetry ? onRetry : onRun}
+              disabled={busy}
+              className={buttonClassName}
+            >
+              <RotateCcw aria-hidden="true" size={16} />
+              {canRetry ? 'Retry analysis' : 'Start a new analysis'}
+            </button>
+            {!canRetry && (
+              <p className="text-xs leading-5 text-muted">
+                Retry attempts are exhausted; a fresh run will be created instead.
+              </p>
+            )}
+          </>
         )}
-        {status === 'ready' && (
+        {sourceKind === 'fixture' && status === 'not-started' && (
           <p className="text-xs leading-5 text-muted">
-            Demo-only controls; they do not inspect the website.
+            This project has no website URL, so the bundled sample fixture will be analyzed.
           </p>
         )}
       </div>

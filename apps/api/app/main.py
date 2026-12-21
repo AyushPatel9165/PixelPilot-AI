@@ -11,6 +11,7 @@ from app.core.config import Settings, get_settings
 from app.core.exceptions import install_exception_handlers
 from app.core.logging import configure_logging, logger
 from app.db.database import Database
+from app.services.analysis_runner import AnalysisRunner
 
 
 MAX_MANIFEST_REQUEST_BYTES = 2 * 1024 * 1024
@@ -24,7 +25,7 @@ def create_app(
     application_database = database or Database(application_settings.database_url)
 
     @asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         configure_logging(application_settings.log_level)
         logger.info(
             "Starting %s version %s",
@@ -33,6 +34,13 @@ def create_app(
         )
         try:
             application_database.create_schema()
+            runner = AnalysisRunner(application_database)
+            # Reconcile jobs that were mid-flight when the previous process
+            # exited so no analysis is stuck in a non-terminal state.
+            recovered = runner.recover_stalled()
+            if recovered:
+                logger.warning("Recovered %d stalled analysis job(s)", recovered)
+            app.state.analysis_runner = runner
             yield
         finally:
             application_database.dispose()

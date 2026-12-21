@@ -24,24 +24,31 @@ export class ApiError extends Error {
 }
 
 function getApiBaseUrl() {
-  const configuredUrl = import.meta.env.VITE_API_BASE_URL?.trim()
-  if (!configuredUrl) {
+  const configuredUrl = import.meta.env.VITE_API_BASE_URL
+  if (configuredUrl === undefined) {
     throw new ApiError(
       'API URL is not configured. Copy apps/web/.env.example to .env and restart Vite.',
       'configuration',
     )
   }
+  // An explicitly empty value means same-origin: the Vite dev server
+  // proxies /api requests to the backend (see vite.config.ts).
+  const trimmed = configuredUrl.trim()
+  if (trimmed === '') {
+    return ''
+  }
+  const url = trimmed
 
   try {
-    const url = new URL(configuredUrl)
+    const parsed = new URL(url)
     if (
-      !['http:', 'https:'].includes(url.protocol) ||
-      url.username.length > 0 ||
-      url.password.length > 0
+      !['http:', 'https:'].includes(parsed.protocol) ||
+      parsed.username.length > 0 ||
+      parsed.password.length > 0
     ) {
       throw new Error('Unsupported API URL.')
     }
-    return url.toString().replace(/\/+$/, '')
+    return parsed.toString().replace(/\/+$/, '')
   } catch {
     throw new ApiError('API URL configuration is invalid.', 'configuration')
   }
