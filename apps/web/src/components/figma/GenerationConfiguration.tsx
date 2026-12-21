@@ -192,7 +192,7 @@ export function GenerationConfiguration({
           onChange={(checked) => update('responsiveLayout', checked)}
         />
         <SelectionCheckbox
-          label="Preview a simulated validation failure"
+          label="Preview a failing validation step"
           checked={configuration.simulateValidationFailure}
           disabled={disabled}
           onChange={(checked) => update('simulateValidationFailure', checked)}
@@ -201,7 +201,7 @@ export function GenerationConfiguration({
 
       {configuration.simulateValidationFailure && (
         <p className="mt-3 rounded-control border border-amber-300 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-          Demo scenario enabled: the simulated workflow will stop at validation. No real design will fail validation.
+          Preview scenario: the demo workflow stops at validation so you can see the failure state. Real imports run through the Figma plugin.
         </p>
       )}
 

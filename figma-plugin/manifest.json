@@ -1,0 +1,11 @@
+{
+  "name": "PixelPilot Import",
+  "id": "pixelpilot-local-import",
+  "api": "1.0.0",
+  "main": "code.js",
+  "editorType": ["figma"],
+  "networkAccess": {
+    "allowedDomains": ["http://localhost:8000", "http://127.0.0.1:8000"],
+    "reasoning": "Fetches the generated design payload from the local PixelPilot API"
+  }
+}

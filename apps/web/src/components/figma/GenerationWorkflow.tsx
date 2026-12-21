@@ -54,7 +54,7 @@ function stageDetails(stage: GenerationStageState, configuration: GenerationConf
     return 'Skipped in this demo because responsive layouts are disabled.'
   }
   if (stage.status === 'failed') {
-    return 'A simulated failure was selected for this preview.'
+    return 'A failure step was selected for this preview.'
   }
   return stage.description
 }
@@ -62,13 +62,13 @@ function stageDetails(stage: GenerationStageState, configuration: GenerationConf
 function generationStatusLabel(status: GenerationStatus) {
   switch (status) {
     case 'running':
-      return 'SIMULATED GENERATION RUNNING'
+      return 'PLUGIN FLOW PREVIEW — RUNNING'
     case 'completed':
-      return 'SIMULATED GENERATION COMPLETED'
+      return 'PLUGIN FLOW PREVIEW — COMPLETED'
     case 'failed':
-      return 'SIMULATED GENERATION FAILED'
+      return 'PLUGIN FLOW PREVIEW — FAILED'
     case 'cancelled':
-      return 'SIMULATED GENERATION CANCELLED'
+      return 'PLUGIN FLOW PREVIEW — CANCELLED'
     default:
       return 'GENERATION NOT STARTED'
   }
@@ -107,12 +107,12 @@ export function GenerationWorkflow({
 
       <div className="mt-5">
         <div className="mb-2 flex items-center justify-between gap-2 text-xs text-muted">
-          <span>Simulated progress</span>
+          <span>Preview progress</span>
           <span>{progress}% · {completedCount}/{stages.length} completed</span>
         </div>
         <div
           role="progressbar"
-          aria-label="Simulated Figma generation progress"
+          aria-label="Figma plugin flow preview progress"
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={progress}

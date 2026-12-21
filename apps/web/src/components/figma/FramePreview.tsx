@@ -130,7 +130,7 @@ export function FramePreview({ configuration }: FramePreviewProps) {
           </p>
         </div>
         <span className="w-fit rounded-full bg-primary-subtle px-2.5 py-1 text-[10px] font-bold tracking-wide text-foreground">
-          SIMULATED
+          PREVIEW
         </span>
       </header>
 

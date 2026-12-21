@@ -14,7 +14,11 @@ from app.core.exceptions import (
 from app.db.database import get_db
 from app.models.project import Project
 from app.schemas.common import ErrorResponse
-from app.schemas.figma import FigmaConnectionRead, FigmaVerifyRead
+from app.schemas.figma import (
+    FigmaConnectionRead,
+    FigmaPayloadRead,
+    FigmaVerifyRead,
+)
 from app.services import figma_service
 
 router = APIRouter()
@@ -111,3 +115,24 @@ def verify_figma_file(
         thumbnail_url=metadata.get("thumbnail_url"),
         role=metadata.get("role"),
     )
+
+
+@router.get(
+    "/projects/{project_id}/figma/payload",
+    response_model=FigmaPayloadRead,
+    responses=VERIFY_RESPONSES,
+    summary="Get the Figma plugin import payload",
+    description=(
+        "Structured design data (tokens, frames, sections, buttons) built "
+        "from the latest design manifest and analysis. The bundled Figma "
+        "plugin fetches this URL and renders it as editable frames — the "
+        "write path into Figma, since the REST API is read-only."
+    ),
+)
+def get_figma_payload(
+    project_id: UUID,
+    session: Session = Depends(get_db),
+) -> FigmaPayloadRead:
+    from app.services.figma_payload_service import build_figma_payload
+
+    return build_figma_payload(session, project_id)

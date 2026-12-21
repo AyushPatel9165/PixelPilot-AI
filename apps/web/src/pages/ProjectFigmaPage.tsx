@@ -12,7 +12,7 @@ import { GenerationOutput } from '../components/figma/GenerationOutput'
 import { GenerationWorkflow } from '../components/figma/GenerationWorkflow'
 import { ValidationSummary } from '../components/figma/ValidationSummary'
 import { ProjectSummaryCard } from '../components/analysis/ProjectSummaryCard'
-import { CheckCircle2, Link2, Plug, RefreshCw, Unplug } from 'lucide-react'
+import { CheckCircle2, Copy, Link2, Plug, RefreshCw, Unplug } from 'lucide-react'
 import {
   createInitialGenerationConfiguration,
   createInitialGenerationWorkflow,
@@ -76,6 +76,17 @@ export function ProjectFigmaPage() {
   const [verifyResult, setVerifyResult] = useState<ApiFigmaVerifyResult | null>(null)
   const [verifyBusy, setVerifyBusy] = useState(false)
   const [verifyError, setVerifyError] = useState('')
+  const [copied, setCopied] = useState(false)
+  const payloadUrl = `${window.location.origin.replace(/:\/\d+$/, ':8000')}/api/v1/projects/${project.id}/figma/payload`
+  const copyPayloadUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(payloadUrl)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1600)
+    } catch {
+      /* clipboard denied — the input is selectable */
+    }
+  }
 
   const loadConnection = useCallback(async () => {
     setConnectionLoading(true)
@@ -498,12 +509,58 @@ export function ProjectFigmaPage() {
         )}
       </section>
 
-      <div role="note" className="rounded-control border border-primary/30 bg-primary-subtle px-4 py-3">
-        <p className="text-xs font-bold tracking-wide text-foreground">DEMO · SIMULATED WORKFLOW ONLY</p>
+      <section aria-labelledby="figma-generate-heading" className="rounded-card border border-border bg-surface p-4 shadow-card sm:p-5">
+        <h2 id="figma-generate-heading" className="text-base font-semibold text-foreground">
+          Generate in Figma — real import
+        </h2>
         <p className="mt-1 text-xs leading-5 text-muted">
-          Stages, previews, counts, and validation are frontend demonstrations. No Figma API/MCP call is made and no editable Figma file is created.
+          Figma's REST API is read-only, so real file generation runs through the
+          bundled dev plugin: it fetches this project's payload and builds editable
+          frames (headings, copy, buttons, colour swatches, type specimen) on a new
+          page in your file.
         </p>
-      </div>
+
+        <label className="mt-3 block text-xs font-medium text-foreground">
+          Payload endpoint for this project
+          <div className="mt-1.5 flex flex-wrap gap-2">
+            <input
+              type="text"
+              readOnly
+              value={payloadUrl}
+              onFocus={(event) => event.currentTarget.select()}
+              className="min-w-0 flex-1 rounded-control border border-border bg-canvas px-3 py-2 font-mono text-xs text-foreground"
+            />
+            <button
+              type="button"
+              onClick={() => void copyPayloadUrl()}
+              className="inline-flex min-h-10 items-center gap-2 rounded-control border border-border bg-canvas px-4 text-sm font-semibold text-foreground hover:bg-surface"
+            >
+              <Copy aria-hidden="true" size={15} />
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+        </label>
+
+        <ol className="mt-4 space-y-2 text-xs leading-5 text-muted">
+          <li>
+            <span className="font-semibold text-foreground">1. One-time setup —</span> in the Figma desktop app run
+            <span className="font-mono text-foreground"> Plugins → Development → Import plugin from manifest…</span>{' '}
+            and pick <span className="font-mono text-foreground">figma-plugin/manifest.json</span> from this repo.
+          </li>
+          <li>
+            <span className="font-semibold text-foreground">2. Run the pipeline</span> on the Overview page (or generate
+            analysis + design system) so this project has a manifest.
+          </li>
+          <li>
+            <span className="font-semibold text-foreground">3. In Figma —</span> run
+            <span className="font-mono text-foreground"> Plugins → Development → PixelPilot Import</span>, paste this
+            project's ID, and click <span className="font-semibold text-foreground">Fetch &amp; build frames</span>.
+          </li>
+        </ol>
+        <p className="mt-3 text-[10px] font-bold tracking-wide text-muted">
+          FULL STEPS: figma-plugin/README.md · The workflow below is a UI preview of that plugin flow.
+        </p>
+      </section>
 
       <section aria-labelledby="generation-overview-heading" className="space-y-3">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">

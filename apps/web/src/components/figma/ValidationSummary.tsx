@@ -27,7 +27,7 @@ function getResults(
 ): GenerationValidationResult[] {
   const completed = status === 'completed'
   const unverifiedDetail = status === 'failed'
-    ? 'The simulated run stopped; no real Figma nodes were inspected.'
+    ? 'The preview run stopped before a checklist result was produced.'
     : 'Not verified; no actual Figma file or nodes are available.'
 
   const result = (
@@ -48,7 +48,7 @@ function getResults(
     ]
   }
 
-  const demoDetail = 'Simulated checklist result only; not a Figma validation.'
+  const demoDetail = 'Preview checklist result only — the real import builds editable Figma nodes via the plugin.'
   return [
     result('layout', 'Layout consistency', 'PASS', demoDetail),
     result(
@@ -102,7 +102,7 @@ export function ValidationSummary({ status, configuration }: ValidationSummaryPr
             Validation Summary
           </h2>
           <p className="mt-1 text-xs leading-5 text-muted">
-            PASS/FAIL values appear only after the simulated workflow completes.
+            PASS/FAIL values appear only after the preview workflow completes.
           </p>
         </div>
         <span className="w-fit rounded-full bg-primary-subtle px-2.5 py-1 text-[10px] font-bold tracking-wide text-foreground">
@@ -128,7 +128,7 @@ export function ValidationSummary({ status, configuration }: ValidationSummaryPr
       </ul>
 
       <p className="mt-4 border-t border-border pt-3 text-xs leading-5 text-muted">
-        These checklist results are simulated. No Figma file or node-level layout, typography, color, or component validation has occurred.
+        These checklist results are a frontend preview of the plugin flow. Run the PixelPilot Import plugin in the Figma desktop app to build the real, editable frames.
       </p>
     </section>
   )

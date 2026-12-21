@@ -36,7 +36,7 @@ export const generationStageDefinitions: readonly GenerationStageDefinition[] = 
   {
     id: 'validate-design',
     label: 'Validating generated design',
-    description: 'Show a simulated validation checkpoint.',
+    description: 'Show a failing validation checkpoint in the preview.',
   },
   {
     id: 'prepare-delivery',

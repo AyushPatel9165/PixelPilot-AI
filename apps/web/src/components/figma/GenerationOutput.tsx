@@ -12,19 +12,19 @@ interface GenerationOutputProps {
 
 function countOutput(status: GenerationStatus, count: number) {
   if (status === 'completed') {
-    return `${count} (simulated)`
+    return `${count} (preview)`
   }
   if (status === 'failed' || status === 'cancelled') {
     return '0 · no output created'
   }
-  return status === 'running' ? 'In progress · simulated' : 'Not run'
+  return status === 'running' ? 'In progress · preview' : 'Not run'
 }
 
 function formatDuration(durationMs: number | null) {
   if (durationMs === null) {
     return 'Not run'
   }
-  return `${(durationMs / 1000).toFixed(1)} s (simulated)`
+  return `${(durationMs / 1000).toFixed(1)} s (preview)`
 }
 
 function getNextStep(status: GenerationStatus) {
@@ -32,7 +32,7 @@ function getNextStep(status: GenerationStatus) {
     return 'Demo complete. Actual Figma generation is unavailable in this phase.'
   }
   if (status === 'failed') {
-    return 'The demo stopped at a simulated failure. Retry or reset the preview.'
+    return 'The preview stopped at a failure step. Retry or reset, or run the real import via the Figma plugin.'
   }
   if (status === 'cancelled') {
     return 'The demo was cancelled. No Figma file or design output was created.'
@@ -62,7 +62,7 @@ export function GenerationOutput({
     },
     {
       label: 'Component count',
-      value: isComplete ? `${components} (simulated)` : status === 'running' ? 'In progress · simulated' : 'Not run',
+      value: isComplete ? `${components} (preview)` : status === 'running' ? 'In progress · preview' : 'Not run',
     },
     {
       label: 'Generation duration',
