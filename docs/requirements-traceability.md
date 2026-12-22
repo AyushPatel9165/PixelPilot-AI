@@ -17,7 +17,7 @@ This document distinguishes confirmed repository facts from design observations 
 ### Repository-confirmed product foundation
 
 1. **CONFIRMED**: The application provides Project creation, listing, details, update and deletion.
-   - This is a partial confirmation: project create/list/get/update/delete routes exist, and create/list/get/update are connected in the frontend. Project deletion is implemented at the API/service level but has no frontend API function or UI action.
+   - This is a full confirmation (updated 2026-12-22): project create/list/get/update/delete routes exist, and the frontend connects create/list/get/update **plus delete** — `deleteProject` in [projects.ts](../apps/web/src/api/projects.ts) with an inline confirm action in [RecentProjects.tsx](../apps/web/src/components/dashboard/RecentProjects.tsx).
    - Frontend: [App.tsx](../apps/web/src/App.tsx), [DashboardPage.tsx](../apps/web/src/pages/DashboardPage.tsx), [CreateProjectPage.tsx](../apps/web/src/pages/CreateProjectPage.tsx), [useProjects.ts](../apps/web/src/hooks/useProjects.ts), [useProject.ts](../apps/web/src/hooks/useProject.ts)
    - API: [projects.py:21-93](../apps/api/app/api/routes/projects.py:21)
    - Service: [project_service.py](../apps/api/app/services/project_service.py)
@@ -27,7 +27,7 @@ This document distinguishes confirmed repository facts from design observations 
 2. **CONFIRMED**: Projects are persisted in SQLite and project IDs are UUIDs.
    - Evidence: [database.py](../apps/api/app/db/database.py), [project.py](../apps/api/app/models/project.py)
 
-3. **CONFIRMED**: Screenshot data is persisted as metadata only: name, MIME type and size.
+3. **CONFIRMED (updated 2026-12-22)**: Screenshot records carry name, MIME type and size, and uploaded image bytes are stored locally too (B2 binary upload: multipart `POST /projects/{id}/screenshots/upload`,20 MB cap, SVG with active content rejected; served via `GET .../screenshots/{sid}/file`).
    - Frontend: [ScreenshotUpload.tsx](../apps/web/src/components/project/ScreenshotUpload.tsx), [CreateProjectPage.tsx](../apps/web/src/pages/CreateProjectPage.tsx)
    - Backend: [project.py](../apps/api/app/schemas/project.py), [project.py](../apps/api/app/models/project.py)
    - Documentation: [apps/web/README.md](../apps/web/README.md), [apps/api/README.md](../apps/api/README.md)
@@ -73,8 +73,8 @@ The following findings come from the separate visual audit. They are observation
 
 - **Visual observation only**: The four Create New Project PDFs do not visibly show a distinct screenshot-upload control or a Figma-source/file control.
 - **Existing implementation gap**: The application does implement screenshot selection and temporary preview in [ScreenshotUpload.tsx:26-139](/C:/Users/pp333/OneDrive/Music/AI%20ALL%20tasks/Figma%20Automation/apps/web/src/components/project/ScreenshotUpload.tsx:26), and a Figma URL field exists in [ProjectDetailsFields.tsx:71-88](/C:/Users/pp333/OneDrive/Music/AI%20ALL%20tasks/Figma%20Automation/apps/web/src/components/project/ProjectDetailsFields.tsx:71).
-- **Existing implementation gap**: The screenshot is represented by metadata only. The submit payload sends `name`, `type`, and `size` at [CreateProjectPage.tsx:90](/C:/Users/pp333/OneDrive/Music/AI%20ALL%20tasks/Figma%20Automation/apps/web/src/pages/CreateProjectPage.tsx:90), and the backend model stores `screenshot_metadata` at [project.py:43](/C:/Users/pp333/OneDrive/Music/AI%20ALL%20tasks/Figma%20Automation/apps/api/app/models/project.py:43).
-- **Existing implementation gap**: Binary upload, SVG support, 20 MB limits and source-processing behavior are not implemented.
+- **Resolved (2026-12-22, user approved)**: The create payload still sends `name`, `type`, `size` metadata, and after project creation each picked file is uploaded as real bytes (`uploadScreenshot` in [projects.ts](../apps/web/src/api/projects.ts), wired in [CreateProjectPage.tsx](../apps/web/src/pages/CreateProjectPage.tsx)). The upload upgrades the matching metadata record in place.
+- **Resolved (2026-12-22)**: Binary upload, SVG support and the 20 MB per-file limit are implemented in [projects.py](../apps/api/app/api/routes/projects.py) (`/screenshots/upload`, `/screenshots/{sid}/file`, `/screenshots/{sid}` DELETE) with a conservative SVG active-content gate and `python-multipart` in requirements.
 - **Unclear / requires user approval**: Whether the approved design requires screenshot and Figma controls to be part of Create New Project, or whether those sources belong to separate or later workflow behavior.
 
 ### Live Preview: exact viewport dimensions
@@ -126,7 +126,7 @@ The DevCore documents under [output/](../output/) are explicitly placeholder doc
 
 - **OBSERVED IN DESIGN**: Reference exists for Desktop, Desktop Light, Mobile and Tablet.
 - **CONFIRMED**: `/projects/new` and project-creation persistence exist.
-- **PARTIAL IMPLEMENTATION**: Metadata and screenshot metadata persist, but binary screenshot upload and some referenced generation options are not implemented.
+- **IMPLEMENTATION (updated 2026-12-22)**: Project metadata and screenshot records persist, binary screenshot upload (PNG/JPEG/WebP/SVG, 20 MB) is implemented, and the create screen launches the one-click pipeline. Some cosmetic generation-option rows from the mock remain informational only (shown in the Generation settings card).
 - Existing frontend: [CreateProjectPage.tsx](../apps/web/src/pages/CreateProjectPage.tsx), [ProjectDetailsFields.tsx](../apps/web/src/components/project/ProjectDetailsFields.tsx), [ScreenshotUpload.tsx](../apps/web/src/components/project/ScreenshotUpload.tsx), [DesignPreferencesFields.tsx](../apps/web/src/components/project/DesignPreferencesFields.tsx)
 - Existing API: `POST /api/v1/projects`
 - References:
@@ -254,7 +254,7 @@ TXT text exports exist beside all 40 screen PDFs and the component-library PDF. 
 |---|---|---|
 | Project CRUD | Working | [projects.py](../apps/api/app/api/routes/projects.py), [project_service.py](../apps/api/app/services/project_service.py), [project.py](../apps/api/app/models/project.py) |
 | Screenshot metadata | Working | [project.py](../apps/api/app/schemas/project.py), [project.py](../apps/api/app/models/project.py) |
-| Screenshot binary upload | Missing | Frontend sends metadata only; backend stores JSON metadata |
+| Screenshot binary upload | Working (2026-12-22) | Multipart upload + serve + delete routes in [projects.py](../apps/api/app/api/routes/projects.py); frontend loop in [CreateProjectPage.tsx](../apps/web/src/pages/CreateProjectPage.tsx); tests in [test_screenshot_upload.py](../apps/api/tests/test_screenshot_upload.py) |
 | Design-manifest validation/import/retrieval | Working | [design_manifests.py](../apps/api/app/api/routes/design_manifests.py), [design_manifest_service.py](../apps/api/app/services/design_manifest_service.py) |
 | Website analysis | Demo-only / Missing | [ProjectAnalysisPage.tsx](../apps/web/src/pages/ProjectAnalysisPage.tsx); [analyses.py](../apps/api/app/api/routes/analyses.py) and analysis services are empty |
 | Design-system extraction | Demo-only / Missing | [ProjectDesignSystemPage.tsx](../apps/web/src/pages/ProjectDesignSystemPage.tsx), [designSystemDemo.ts](../apps/web/src/data/designSystemDemo.ts) |
@@ -494,7 +494,7 @@ Coverage summary: 40 of 40 screen variants individually represented; 0 missing v
 10. Authentication, workspace and account requirements are UNKNOWN.
 11. Exact responsive breakpoint behavior and visual states beyond the PDF evidence are UNKNOWN.
 12. Whether Figma generation requires OAuth, REST API access or another approved integration is UNKNOWN.
-13. Whether the approved design requires screenshot and Figma controls to be part of Create New Project, or whether those sources belong to separate or later workflow behavior, is UNCLEAR — requires user approval.
+13. Screenshot controls on Create New Project are CONFIRMED and implemented (file picker + local binary storage, approved 2026-12-22). Whether Figma controls belong on Create or in a later workflow step remains UNCLEAR — Figma URL field exists on Create today.
 14. Whether Mobile Light and Tablet Light variants are required or intentionally omitted is UNCLEAR — requires user approval.
 15. Whether the component-library clipping is a confirmed Figma source defect or a PDF render artifact, and which component variants, text styles and dimensions are approved, is UNCLEAR — requires user approval.
 

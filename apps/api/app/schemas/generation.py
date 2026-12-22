@@ -9,6 +9,14 @@ from pydantic import BaseModel, ConfigDict, Field
 GenerationStatus = Literal["queued", "running", "completed", "failed"]
 
 
+class GeneratedFileRead(BaseModel):
+    """Contents of a single generated source file (preview panel)."""
+
+    path: str = Field(min_length=1, max_length=512)
+    content: str
+    size_bytes: int = Field(ge=0)
+
+
 class GenerationRunRead(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 

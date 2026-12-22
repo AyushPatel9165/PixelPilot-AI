@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CheckCircle2, RefreshCw } from 'lucide-react'
+import {
+  ImagePlus, CheckCircle2, RefreshCw } from 'lucide-react'
 import { useLocation, useOutletContext } from 'react-router-dom'
 import { cancelAnalysis, createAnalysis, getAnalysis, listAnalyses, retryAnalysis } from '../api/analyses'
 import { toApiError } from '../api/client'
@@ -253,7 +254,66 @@ export function ProjectAnalysisPage() {
         </p>
       )}
 
-      <AnalysisSectionGrid result={analysis?.result ?? null} />
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
+        <section className="min-w-0 rounded-card border border-border bg-surface p-4 shadow-card sm:p-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-foreground">
+                Reference preview
+              </h2>
+              <p className="mt-1 break-words text-xs text-muted">
+                {project.name} · {sourceLabel}
+              </p>
+            </div>
+          </div>
+          {(() => {
+            const withFile = project.screenshots.find(
+              (screenshot) => screenshot.file_url,
+            )
+            return (
+              <div className="mt-3 overflow-hidden rounded-control border border-border bg-canvas">
+                {withFile?.file_url ? (
+                  <img
+                    src={withFile.file_url}
+                    alt={`Reference screenshot: ${withFile.name}`}
+                    className="aspect-[4/3] w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex aspect-[4/3] flex-col items-center justify-center gap-2 px-4 text-center">
+                    <ImagePlus aria-hidden="true" size={22} className="text-muted" />
+                    <p className="text-xs font-medium text-foreground">
+                      {project.screenshots.length > 0
+                        ? `${project.screenshots.length} reference record${project.screenshots.length === 1 ? '' : 's'} on file`
+                        : 'No visual reference yet'}
+                    </p>
+                    <p className="text-[11px] leading-4 text-muted">
+                      {project.websiteUrl
+                        ? 'Upload reference screenshots when creating a project to preview them here.'
+                        : 'Add screenshots at create time to preview them here.'}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )
+          })()}
+          {project.screenshots.length > 0 && (
+            <ul className="mt-3 flex flex-wrap gap-1.5">
+              {project.screenshots.map((screenshot, index) => (
+                <li
+                  key={`${screenshot.name}-${index}`}
+                  title={`${screenshot.type} · ${screenshot.size} bytes`}
+                  className="max-w-full truncate rounded-control border border-border bg-canvas px-2 py-1 text-[11px] text-muted"
+                >
+                  {screenshot.name}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+        <div className="min-w-0">
+          <AnalysisSectionGrid result={analysis?.result ?? null} />
+        </div>
+      </div>
     </div>
   )
 }

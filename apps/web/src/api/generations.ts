@@ -34,3 +34,22 @@ export function getGeneration(
     { signal },
   )
 }
+
+export interface GeneratedFileContents {
+  path: string
+  content: string
+  size_bytes: number
+}
+
+/** Read one generated source file for the code preview panel. */
+export function getGeneratedFile(
+  projectId: string,
+  path: string,
+  signal?: AbortSignal,
+) {
+  const query = new URLSearchParams({ path })
+  return apiRequest<GeneratedFileContents>(
+    `/api/v1/projects/${encodeURIComponent(projectId)}/generation/file?${query}`,
+    { signal },
+  )
+}

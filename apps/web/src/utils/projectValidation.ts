@@ -3,9 +3,14 @@ import type { CreateProjectValues, ProjectFormErrors } from '../types/project'
 export const MAX_PROJECT_NAME_LENGTH = 80
 export const MAX_DESCRIPTION_LENGTH = 500
 export const MAX_REFERENCE_SCREENSHOTS = 5
-export const MAX_SCREENSHOT_SIZE_BYTES = 10 * 1024 * 1024
+export const MAX_SCREENSHOT_SIZE_BYTES = 20 * 1024 * 1024
 
-const supportedImageTypes = new Set(['image/png', 'image/jpeg', 'image/webp'])
+const supportedImageTypes = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/svg+xml',
+])
 
 export function isValidWebsiteUrl(value: string) {
   try {
@@ -44,11 +49,11 @@ export function isValidFigmaUrl(value: string) {
 
 export function validateScreenshotFile(file: File): string | undefined {
   if (!supportedImageTypes.has(file.type.toLowerCase())) {
-    return 'Use a PNG, JPG, or WebP image.'
+    return 'Use a PNG, JPG, WebP, or SVG image.'
   }
 
   if (file.size > MAX_SCREENSHOT_SIZE_BYTES) {
-    return 'Each screenshot must be 10 MB or smaller.'
+    return 'Each screenshot must be 20 MB or smaller.'
   }
 }
 

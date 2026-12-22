@@ -197,6 +197,8 @@ export function ProjectQaPage() {
   }
 
   const isActive = run !== null && ACTIVE_STATUSES.has(run.status)
+  const visualCheck =
+    run?.checks.find((check) => check.id === 'browser_ui_compare') ?? null
   const passed = run?.passed_count ?? 0
   const failed = run?.failed_count ?? 0
   const skipped = run?.skipped_count ?? 0
@@ -296,7 +298,8 @@ export function ProjectQaPage() {
           </button>
         </section>
       ) : (
-        <>
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="min-w-0 space-y-6">
           <section className="rounded-card border border-border bg-surface p-4 shadow-card sm:p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
@@ -376,7 +379,69 @@ export function ProjectQaPage() {
               </ul>
             </section>
           )}
-        </>
+          </div>
+          <aside className="min-w-0 space-y-4 lg:sticky lg:top-20 lg:self-start">
+            <section className="rounded-card border border-border bg-surface p-4 shadow-card sm:p-5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-foreground">
+                  Visual comparison &amp; fixes
+                </h2>
+                {visualCheck && (
+                  <span
+                    className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                      visualCheck.status === 'passed'
+                        ? 'bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300'
+                        : visualCheck.status === 'failed'
+                          ? 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300'
+                          : 'bg-canvas text-muted'
+                    }`}
+                  >
+                    {visualCheck.status === 'passed'
+                      ? 'Passed'
+                      : visualCheck.status === 'failed'
+                        ? 'Needs fix'
+                        : 'Skipped'}
+                  </span>
+                )}
+              </div>
+              <dl className="mt-4 space-y-3 text-xs">
+                <div>
+                  <dt className="text-muted">Reference</dt>
+                  <dd className="mt-1 font-medium text-foreground">
+                    Mobile · 390 px
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Detected issue</dt>
+                  <dd className="mt-1 break-words font-medium text-foreground">
+                    {visualCheck && visualCheck.status === 'failed'
+                      ? visualCheck.message
+                      : 'No visual issues detected'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Retry policy</dt>
+                  <dd className="mt-1 font-medium text-foreground">
+                    Automatic fix available · max 2 attempts
+                  </dd>
+                </div>
+              </dl>
+              <button
+                type="button"
+                onClick={() => void runQa()}
+                disabled={busy || loading || isActive}
+                className="mt-4 inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-control border border-primary/40 bg-primary-subtle px-4 text-sm font-semibold text-foreground transition-colors hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-60"
+              >
+                <Wrench aria-hidden="true" size={15} className="text-primary" />
+                {busy || isActive ? 'Fix cycle running…' : 'Apply automatic fix'}
+              </button>
+              <p className="mt-2 text-[11px] leading-4 text-muted">
+                Runs a fresh QA pass with the bounded automatic fix cycle
+                (max 2 attempts, logged in the Auto-fix log).
+              </p>
+            </section>
+          </aside>
+        </div>
       )}
     </div>
   )

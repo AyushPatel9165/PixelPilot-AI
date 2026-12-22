@@ -6,6 +6,7 @@ import { MetricCard } from '../components/dashboard/MetricCard'
 import { RecentProjects } from '../components/dashboard/RecentProjects'
 import { GenerationOverview } from '../components/dashboard/GenerationOverview'
 import { useProjects } from '../hooks/useProjects'
+import { deleteProject } from '../api/projects'
 import {
   getDashboardStats,
   type ApiDashboardStats,
@@ -279,6 +280,10 @@ export function DashboardPage() {
               pages={projectsQuery.data.pages}
               total={projectsQuery.data.total}
               onPageChange={setPage}
+              onDelete={async (projectId) => {
+                await deleteProject(projectId)
+                projectsQuery.retry()
+              }}
             />
           </section>
         </>

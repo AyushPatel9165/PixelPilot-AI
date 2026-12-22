@@ -145,3 +145,55 @@ def test_second_generation_refreshes_artifacts(client: TestClient):
     versions = client.get(f"/api/v1/projects/{project_id}/generation")
     assert versions.status_code == 200
     assert versions.json()["id"] == second.json()["id"]
+
+
+def test_read_generated_file_roundtrip(client: TestClient):
+    project_id = _create_project(client)
+    _prepare_manifest(client, project_id)
+    generated = client.post(f"/api/v1/projects/{project_id}/generation")
+    assert generated.status_code == 201, generated.text
+
+    response = client.get(
+        f"/api/v1/projects/{project_id}/generation/file",
+        params={"path": "package.json"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["path"] == "package.json"
+    assert body["size_bytes"] == len(body["content"].encode())
+    assert "scripts" in body["content"]
+
+
+def test_read_generated_file_blocks_traversal(client: TestClient):
+    project_id = _create_project(client)
+    _prepare_manifest(client, project_id)
+    generated = client.post(f"/api/v1/projects/{project_id}/generation")
+    assert generated.status_code == 201, generated.text
+
+    for evil in ("../../etc/passwd", "../.env", "/etc/passwd", ".."):
+        response = client.get(
+            f"/api/v1/projects/{project_id}/generation/file",
+            params={"path": evil},
+        )
+        assert response.status_code == 404, (evil, response.text)
+
+
+def test_read_generated_file_unknown_project(client: TestClient):
+    response = client.get(
+        f"/api/v1/projects/{uuid.uuid4()}/generation/file",
+        params={"path": "package.json"},
+    )
+    assert response.status_code == 404, response.text
+
+
+def test_read_generated_file_missing_file(client: TestClient):
+    project_id = _create_project(client)
+    _prepare_manifest(client, project_id)
+    generated = client.post(f"/api/v1/projects/{project_id}/generation")
+    assert generated.status_code == 201, generated.text
+
+    response = client.get(
+        f"/api/v1/projects/{project_id}/generation/file",
+        params={"path": "does-not-exist.tsx"},
+    )
+    assert response.status_code == 404, response.text

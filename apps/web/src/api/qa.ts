@@ -9,7 +9,7 @@ export function submitQARun(projectId: string, signal?: AbortSignal) {
   return apiRequest<ApiQARun>(base(projectId), { method: 'POST', signal })
 }
 
-/** Latest QA run, or null when QA has never run for the project (404). */
+/** Latest QA run, or null when QA has never run for the project yet. */
 export async function getLatestQARun(projectId: string, signal?: AbortSignal) {
   try {
     return await apiRequest<ApiQARun>(base(projectId), { signal })

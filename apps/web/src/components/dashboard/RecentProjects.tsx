@@ -1,4 +1,5 @@
-import { ArrowUpRight, ChevronLeft, ChevronRight, CircleDashed } from 'lucide-react'
+import { useState } from 'react'
+import { ArrowUpRight, ChevronLeft, ChevronRight, CircleDashed, Trash2 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { ProjectWorkspace } from '../../types/project'
 
@@ -32,6 +33,7 @@ interface RecentProjectsProps {
   pages: number
   total: number
   onPageChange: (page: number) => void
+  onDelete: (projectId: string) => Promise<void>
 }
 
 export function RecentProjects({
@@ -40,14 +42,44 @@ export function RecentProjects({
   pages,
   total,
   onPageChange,
+  onDelete,
 }: RecentProjectsProps) {
+  const [confirmId, setConfirmId] = useState<string | null>(null)
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+
   if (projects.length === 0) {
     return <EmptyProjectsState />
+  }
+
+  async function handleDelete(projectId: string) {
+    setBusyId(projectId)
+    setDeleteError(null)
+    try {
+      await onDelete(projectId)
+      setConfirmId(null)
+    } catch (error) {
+      setDeleteError(
+        error instanceof Error && error.message
+          ? error.message
+          : 'The project could not be deleted. Please retry.',
+      )
+    } finally {
+      setBusyId(null)
+    }
   }
 
   const pageCount = Math.max(1, pages)
   return (
     <div>
+      {deleteError && (
+        <p
+          role="alert"
+          className="mb-3 rounded-control border border-red-300 bg-red-50 px-3 py-2 text-xs leading-5 text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+        >
+          {deleteError}
+        </p>
+      )}
       <ul className="divide-y divide-border">
         {projects.map((project) => {
           const destination = `/projects/${encodeURIComponent(project.id)}/analysis`
@@ -84,6 +116,40 @@ export function RecentProjects({
                   Open
                   <ArrowUpRight aria-hidden="true" size={14} />
                 </Link>
+                {confirmId === project.id ? (
+                  <span className="flex items-center gap-1.5 text-[11px]">
+                    <span className="text-muted">Delete?</span>
+                    <button
+                      type="button"
+                      disabled={busyId === project.id}
+                      onClick={() => void handleDelete(project.id)}
+                      className="inline-flex min-h-7 items-center rounded-control bg-red-600 px-2 font-semibold text-white hover:bg-red-700 disabled:opacity-60 dark:text-white"
+                    >
+                      {busyId === project.id ? 'Deleting…' : 'Yes, delete'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === project.id}
+                      onClick={() => setConfirmId(null)}
+                      className="inline-flex min-h-7 items-center rounded-control border border-border px-2 font-medium text-muted hover:bg-canvas disabled:opacity-60"
+                    >
+                      Cancel
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    aria-label={`Delete ${project.name}`}
+                    onClick={() => {
+                      setDeleteError(null)
+                      setConfirmId(project.id)
+                    }}
+                    className="inline-flex min-h-8 items-center gap-1 rounded-control px-2 text-xs font-medium text-muted hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/40 dark:hover:text-red-300"
+                  >
+                    <Trash2 aria-hidden="true" size={13} />
+                    Delete
+                  </button>
+                )}
               </div>
             </li>
           )

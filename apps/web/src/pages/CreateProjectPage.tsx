@@ -1,8 +1,8 @@
 import { useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, ArrowRight, LoaderCircle, ShieldCheck, Sparkles } from 'lucide-react'
+import { ArrowLeft, ArrowRight, LoaderCircle, Settings2, ShieldCheck, Sparkles } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { ApiError, toApiError } from '../api/client'
-import { createProject as createProjectApi } from '../api/projects'
+import { createProject as createProjectApi, uploadScreenshot } from '../api/projects'
 import { startPipeline } from '../api/pipeline'
 import { DesignPreferencesFields } from '../components/project/DesignPreferencesFields'
 import { ProjectDetailsFields } from '../components/project/ProjectDetailsFields'
@@ -94,6 +94,16 @@ export function CreateProjectPage() {
         design_fidelity: values.designFidelity,
       }
       const project = await createProjectApi(request)
+      // B2/R13: persist the actual image bytes locally. Each successful
+      // upload upgrades its create-time metadata record in place; on failure
+      // the metadata record remains (graceful degradation).
+      for (const shot of screenshots) {
+        try {
+          await uploadScreenshot(project.id, shot)
+        } catch {
+          // Best effort — the project itself was created successfully.
+        }
+      }
       // Reference design: the create screen launches a new generation —
       // start the one-click pipeline and land on the overview to watch it.
       try {
@@ -161,7 +171,7 @@ export function CreateProjectPage() {
           >
             <div className="mb-5">
               <h2 id="project-details-heading" className="text-base font-semibold text-foreground">
-                Project details
+                <span className="text-primary">01 /</span> Project details
               </h2>
               <p className="mt-1 text-xs leading-5 text-muted">
                 Give this workspace project a name and optional context.
@@ -176,7 +186,7 @@ export function CreateProjectPage() {
           >
             <div className="mb-5">
               <h2 id="reference-input-heading" className="text-base font-semibold text-foreground">
-                Reference screenshots
+                <span className="text-primary">02 /</span> Reference screenshots
               </h2>
               <p className="mt-1 text-xs leading-5 text-muted">
                 Upload visual references if you do not have a website URL, or add them alongside a URL.
@@ -200,7 +210,7 @@ export function CreateProjectPage() {
           >
             <div className="mb-5">
               <h2 id="design-preferences-heading" className="text-base font-semibold text-foreground">
-                Design preferences
+                <span className="text-primary">03 /</span> Design preferences
               </h2>
               <p className="mt-1 text-xs leading-5 text-muted">
                 These choices are saved with this project as setup preferences.
@@ -222,8 +232,9 @@ export function CreateProjectPage() {
           <div className="rounded-control border border-border bg-surface px-4 py-3">
             <p className="flex items-start gap-2 text-xs leading-5 text-muted">
               <ShieldCheck aria-hidden="true" size={16} className="mt-0.5 shrink-0 text-success" />
-              The backend saves project details and screenshot metadata (name, format, and size).
-              Image bytes are not uploaded or persisted; previews are temporary and will not return after refresh.
+              Screenshot files are stored locally by the API (PNG, JPG, WebP or SVG,
+              up to 20 MB each) and appear in the analysis reference preview.
+              Nothing is sent to third-party services.
             </p>
           </div>
 
@@ -264,6 +275,31 @@ export function CreateProjectPage() {
         </div>
 
         <aside className="space-y-4 xl:sticky xl:top-20">
+          <section className="rounded-card border border-border bg-surface p-4 shadow-card sm:p-5">
+            <div className="flex items-center gap-2">
+              <span className="grid size-8 place-items-center rounded-control bg-primary-subtle text-primary">
+                <Settings2 aria-hidden="true" size={16} />
+              </span>
+              <h2 className="text-sm font-semibold text-foreground">Generation settings</h2>
+            </div>
+            <dl className="mt-3 space-y-2.5 text-xs">
+              <div className="flex items-baseline justify-between gap-3">
+                <dt className="text-muted">Frontend framework</dt>
+                <dd className="text-right font-medium text-foreground">Vite · React · TypeScript</dd>
+              </div>
+              <div className="flex items-baseline justify-between gap-3">
+                <dt className="text-muted">Backend technology</dt>
+                <dd className="text-right font-medium text-foreground">FastAPI · SQLite</dd>
+              </div>
+              <div className="flex items-baseline justify-between gap-3">
+                <dt className="text-muted">QA</dt>
+                <dd className="text-right font-medium text-foreground">
+                  Automatic fix for failed checks (max 2 attempts)
+                </dd>
+              </div>
+            </dl>
+          </section>
+
           <section className="rounded-card border border-border bg-surface p-4 shadow-card sm:p-5">
             <div className="flex items-center gap-2">
               <span className="grid size-8 place-items-center rounded-control bg-primary-subtle text-primary">

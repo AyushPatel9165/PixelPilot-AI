@@ -87,7 +87,9 @@ export async function apiRequest<T>(
   let timedOut = false
   const headers = new Headers(init.headers)
   headers.set('Accept', 'application/json')
-  if (init.body && !headers.has('Content-Type')) {
+  // Only JSON string bodies get the default content type — FormData and
+  // other streams must set their own (multipart boundaries etc.).
+  if (typeof init.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
 
@@ -112,6 +114,10 @@ export async function apiRequest<T>(
     const payload: unknown = await response.json().catch(() => undefined)
     if (!response.ok) {
       throw getErrorFromResponse(response.status, payload)
+    }
+    if (response.status === 204 || response.status === 205) {
+      // No-content responses (e.g. DELETE) legitimately have no JSON body.
+      return undefined as T
     }
     if (payload === undefined) {
       throw new ApiError('The API returned an unreadable response.', 'http', response.status)

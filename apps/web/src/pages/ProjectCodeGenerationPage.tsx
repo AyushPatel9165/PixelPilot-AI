@@ -3,13 +3,17 @@ import {
   AlertCircle,
   CheckCircle2,
   FileCode2,
-  FolderTree,
   LoaderCircle,
   RefreshCw,
   Sparkles,
 } from 'lucide-react'
 import { Link, useOutletContext } from 'react-router-dom'
-import { generateCode, getLatestGeneration } from '../api/generations'
+import {
+  generateCode,
+  getLatestGeneration,
+  getGeneratedFile,
+  type GeneratedFileContents,
+} from '../api/generations'
 import { getLatestManifest } from '../api/manifests'
 import { toApiError } from '../api/client'
 import type { ApiGenerationRun } from '../types/generation'
@@ -49,6 +53,10 @@ export function ProjectCodeGenerationPage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [selectedPath, setSelectedPath] = useState<string | null>(null)
+  const [fileContent, setFileContent] = useState<GeneratedFileContents | null>(null)
+  const [fileLoading, setFileLoading] = useState(false)
+  const [fileError, setFileError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -92,6 +100,20 @@ export function ProjectCodeGenerationPage() {
       setError(apiError.message)
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function openFile(path: string) {
+    setSelectedPath(path)
+    setFileLoading(true)
+    setFileError(null)
+    setFileContent(null)
+    try {
+      setFileContent(await getGeneratedFile(project.id, path))
+    } catch (caught) {
+      setFileError(toApiError(caught).message)
+    } finally {
+      setFileLoading(false)
     }
   }
 
@@ -188,6 +210,8 @@ export function ProjectCodeGenerationPage() {
         </section>
       ) : run ? (
         <>
+          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+          <div className="min-w-0 space-y-6">
           <section className="rounded-card border border-border bg-surface p-4 shadow-card sm:p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
@@ -218,38 +242,73 @@ export function ProjectCodeGenerationPage() {
             )}
           </section>
 
-          {run.files.length > 0 && (
-            <section className="rounded-card border border-border bg-surface p-4 shadow-card sm:p-5">
-              <div className="flex items-center gap-3">
-                <span className="grid size-9 shrink-0 place-items-center rounded-control bg-primary-subtle text-primary">
-                  <FolderTree aria-hidden="true" size={17} />
-                </span>
-                <div>
-                  <h2 className="text-sm font-semibold text-foreground">
-                    Generated file tree
-                  </h2>
-                  <p className="text-xs text-muted">
-                    Stored locally under the project artifact root
-                  </p>
-                </div>
+          </div>
+          <section className="min-w-0 rounded-card border border-border bg-surface p-4 shadow-card sm:p-5">
+            <div className="flex items-center gap-3">
+              <span className="grid size-9 shrink-0 place-items-center rounded-control bg-primary-subtle text-primary">
+                <FileCode2 aria-hidden="true" size={17} />
+              </span>
+              <div>
+                <h2 className="text-sm font-semibold text-foreground">
+                  Files &amp; code preview
+                </h2>
+                <p className="text-xs text-muted">Selected file · click any file to read it</p>
               </div>
-              <ul className="mt-4 grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
-                {run.files.map((file) => (
-                  <li
-                    key={file}
-                    className="flex items-center gap-2 rounded-control border border-border bg-canvas px-2.5 py-1.5 font-mono text-[11px] text-foreground"
+            </div>
+            <ul className="mt-4 flex flex-wrap gap-1.5">
+              {run.files.map((file) => (
+                <li key={file} className="min-w-0 max-w-full">
+                  <button
+                    type="button"
+                    onClick={() => void openFile(file)}
+                    className={`max-w-full truncate rounded-control border px-2.5 py-1.5 font-mono text-[11px] transition-colors ${
+                      selectedPath === file
+                        ? 'border-primary bg-primary-subtle font-semibold text-foreground'
+                        : 'border-border bg-canvas text-muted hover:text-foreground'
+                    }`}
+                    title={file}
                   >
-                    <FileCode2
-                      aria-hidden="true"
-                      size={13}
-                      className="shrink-0 text-primary"
-                    />
-                    <span className="min-w-0 truncate">{file}</span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
+                    {file}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-4">
+              {fileLoading ? (
+                <p
+                  aria-busy="true"
+                  className="flex items-center gap-2 rounded-control border border-border bg-canvas px-3 py-4 text-xs text-muted"
+                >
+                  <LoaderCircle aria-hidden="true" size={14} className="animate-spin" />
+                  Reading {selectedPath}…
+                </p>
+              ) : fileError ? (
+                <p
+                  role="alert"
+                  className="rounded-control border border-red-300 bg-red-50 px-3 py-3 text-xs text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+                >
+                  {fileError}
+                </p>
+              ) : fileContent ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
+                    <span className="min-w-0 truncate font-mono text-foreground">
+                      {fileContent.path}
+                    </span>
+                    <span>{fileContent.size_bytes} bytes</span>
+                  </div>
+                  <pre className="mt-2 max-h-96 overflow-auto rounded-control border border-border bg-canvas p-3 text-[11px] leading-5 text-foreground">
+                    <code>{fileContent.content}</code>
+                  </pre>
+                </>
+              ) : (
+                <p className="rounded-control border border-dashed border-border px-3 py-6 text-center text-xs text-muted">
+                  Choose a file above to preview its source.
+                </p>
+              )}
+            </div>
+          </section>
+          </div>
 
           <section className="rounded-card border border-border bg-canvas p-4 text-xs leading-5 text-muted sm:p-5">
             <p className="font-semibold text-foreground">What happens next</p>

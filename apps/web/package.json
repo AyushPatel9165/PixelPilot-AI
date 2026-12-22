@@ -11,28 +11,33 @@
     "build": "npm run typecheck && vite build",
     "typecheck": "tsc -b",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "vitest run"
   },
   "dependencies": {
+    "lucide-react": "^0.468.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-router-dom": "^7.8.2",
-    "lucide-react": "^0.468.0"
+    "react-router-dom": "^7.8.2"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
-    "@eslint/js": "^10.0.1",
     "autoprefixer": "^10.4.20",
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^16.5.0",
+    "jsdom": "^29.1.1",
     "postcss": "^8.5.6",
     "tailwindcss": "^3.4.17",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.46.4",
-    "vite": "^8.4.3"
+    "vite": "^8.4.3",
+    "vitest": "^4.1.12"
   }
 }

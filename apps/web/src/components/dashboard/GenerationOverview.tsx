@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { ApiDailyBucket } from '../../api/stats'
 
 interface GenerationOverviewProps {
@@ -30,9 +31,14 @@ function buildPath(values: number[], max: number): string {
  * created vs generation runs completed over the last 30 days.
  */
 export function GenerationOverview({ created, completed }: GenerationOverviewProps) {
-  const labels = created.map((bucket) => bucket.date)
-  const createdValues = created.map((bucket) => bucket.count)
-  const completedValues = completed.map((bucket) => bucket.count)
+  const [rangeDays, setRangeDays] = useState<7 | 30>(30)
+  // Buckets arrive oldest → newest covering the last 30 days; the selector
+  // narrows the visible window to the most recent N days.
+  const createdWindow = created.slice(-rangeDays)
+  const completedWindow = completed.slice(-rangeDays)
+  const labels = createdWindow.map((bucket) => bucket.date)
+  const createdValues = createdWindow.map((bucket) => bucket.count)
+  const completedValues = completedWindow.map((bucket) => bucket.count)
   const max = Math.max(1, ...createdValues, ...completedValues)
   const hasData = createdValues.some((value) => value > 0) || completedValues.some((value) => value > 0)
 
@@ -46,9 +52,17 @@ export function GenerationOverview({ created, completed }: GenerationOverviewPro
           <h2 className="text-base font-semibold text-foreground">Generation overview</h2>
           <p className="mt-1 text-xs text-muted">Project activity across your workspace</p>
         </div>
-        <span className="rounded-control border border-border bg-canvas px-2.5 py-1 text-[11px] font-medium text-muted">
-          Last 30 days
-        </span>
+        <label className="inline-flex items-center gap-1.5">
+          <span className="sr-only">Chart time range</span>
+          <select
+            value={rangeDays}
+            onChange={(event) => setRangeDays(Number(event.target.value) === 7 ? 7 : 30)}
+            className="rounded-control border border-border bg-canvas px-2.5 py-1 text-[11px] font-medium text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <option value={7}>Last 7 days</option>
+            <option value={30}>Last 30 days</option>
+          </select>
+        </label>
       </div>
 
       {hasData ? (

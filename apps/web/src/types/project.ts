@@ -27,6 +27,8 @@ export type ProjectFormErrors = Partial<
 >
 
 export interface ProjectScreenshotMetadata {
+  /** Server URL of the stored image bytes, when uploaded. */
+  file_url?: string | null
   name: string
   type: string
   size: number

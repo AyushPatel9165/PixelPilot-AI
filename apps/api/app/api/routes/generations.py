@@ -1,13 +1,16 @@
 """Code-generation endpoints: run, list latest, fetch by id."""
 
+from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
+from app.core.exceptions import ProjectNotFoundError
 from app.db.database import get_db
+from app.models.project import Project
 from app.schemas.common import ErrorResponse
-from app.schemas.generation import GenerationRunRead
+from app.schemas.generation import GeneratedFileRead, GenerationRunRead
 from app.services import code_generator
 from app.services.design_manifest_service import get_latest_manifest
 
@@ -67,6 +70,57 @@ def get_latest_generation(
     if run is None:
         return None
     return run
+
+
+_MAX_PREVIEW_BYTES = 512 * 1024
+
+
+@router.get(
+    "/{project_id}/generation/file",
+    response_model=GeneratedFileRead,
+    responses={
+        **ERROR_RESPONSES,
+        404: {
+            "model": ErrorResponse,
+            "description": "Project or generated file not found",
+        },
+        413: {
+            "model": ErrorResponse,
+            "description": "File is too large to preview",
+        },
+    },
+    summary="Read one generated source file",
+    description=(
+        "Returns the UTF-8 contents of a single file under the project's "
+        "generated-artifact root for the code preview panel. The path is "
+        "resolved and confined to that root — traversal outside it is a404."
+    ),
+)
+def read_generated_file(
+    project_id: UUID,
+    path: str = Query(min_length=1, max_length=512),
+    session: Session = Depends(get_db),
+) -> GeneratedFileRead:
+    project = session.get(Project, project_id)
+    if project is None:
+        raise ProjectNotFoundError(project_id)
+
+    root = (code_generator.GENERATED_ROOT / str(project_id)).resolve()
+    target = (root / path).resolve()
+    # Confine reads to the project artifact root (blocks ../ traversal).
+    if not target.is_relative_to(root) or not target.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Generated file not found.",
+        )
+    size = target.stat().st_size
+    if size > _MAX_PREVIEW_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="File is too large to preview.",
+        )
+    content = target.read_text(encoding="utf-8", errors="replace")
+    return GeneratedFileRead(path=path, content=content, size_bytes=size)
 
 
 @router.get(

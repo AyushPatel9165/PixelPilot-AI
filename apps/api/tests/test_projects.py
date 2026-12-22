@@ -24,7 +24,9 @@ def test_project_crud_and_pagination(client: TestClient) -> None:
     project = created.json()
     assert project["source_type"] == "website_url"
     assert project["website_url"] == "https://example.test"
-    assert project["screenshots"] == [screenshot]
+    assert project["screenshots"] == [
+        {**screenshot, "id": None, "file_url": None}
+    ]
     assert project["status"] == "draft"
     assert project["created_at"].endswith("Z") or project["created_at"].endswith("+00:00")
     project_id = project["id"]
@@ -135,7 +137,9 @@ def test_screenshot_only_project_is_persisted(client: TestClient) -> None:
     assert response.status_code == 201
     assert response.json()["source_type"] == "screenshot"
     assert response.json()["website_url"] is None
-    assert response.json()["screenshots"] == [screenshot]
+    assert response.json()["screenshots"] == [
+        {**screenshot, "id": None, "file_url": None}
+    ]
 
 
 def test_patch_rejects_removing_last_source(client: TestClient) -> None:
@@ -169,13 +173,13 @@ def test_patch_rejects_removing_last_source(client: TestClient) -> None:
         valid_project_payload(website_url="ftp://example.test"),
         valid_project_payload(target_devices=["desktop", "desktop"]),
         valid_project_payload(
-            screenshots=[{"name": "bad.svg", "type": "image/svg+xml", "size": 12}],
+            screenshots=[{"name": "bad.gif", "type": "image/gif", "size": 12}],
         ),
         valid_project_payload(
             screenshots=[{
                 "name": "oversize.png",
                 "type": "image/png",
-                "size": 10 * 1024 * 1024 + 1,
+                "size": 20 * 1024 * 1024 + 1,
             }],
         ),
         valid_project_payload(name="   "),

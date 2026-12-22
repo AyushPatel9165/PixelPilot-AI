@@ -98,6 +98,7 @@ export function ProjectActivityPage() {
   const [feed, setFeed] = useState<ApiActivityFeed | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [stageFilter, setStageFilter] = useState<'all' | ActivityStage>('all')
 
   const load = useCallback(async () => {
     try {
@@ -159,18 +160,56 @@ export function ProjectActivityPage() {
           Loading activity…
         </p>
       ) : feed ? (
-        <>
+        (() => {
+          const visibleEvents =
+            stageFilter === 'all'
+              ? feed.events
+              : feed.events.filter((event) => event.stage === stageFilter)
+          const latest = feed.events[0] ?? null
+          const recentErrors = feed.events.filter(
+            (event) => event.status === 'error',
+          ).length
+          const latestStage = latest ? STAGE_META[latest.stage] : null
+          const statusLabel = latest
+            ? latest.status === 'error'
+              ? 'Failed'
+              : latest.status === 'success'
+                ? 'Completed'
+                : 'In progress'
+            : '—'
+          return (
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="min-w-0 space-y-6">
           <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
             <span>
               <strong className="text-foreground">{feed.total}</strong> event
               {feed.total === 1 ? '' : 's'} recorded
             </span>
             <span aria-hidden="true">·</span>
-            <span>showing {feed.events.length} (newest first)</span>
+            <span>showing {visibleEvents.length} (newest first)</span>
+            <label className="ml-auto inline-flex items-center gap-1.5">
+              <span className="text-muted">Stage</span>
+              <select
+                value={stageFilter}
+                onChange={(event) =>
+                  setStageFilter(
+                    event.target.value as 'all' | ActivityStage,
+                  )
+                }
+                className="rounded-control border border-border bg-canvas px-2 py-1 text-[11px] font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <option value="all">All events</option>
+                {(Object.keys(STAGE_META) as ActivityStage[]).map((stage) => (
+                  <option key={stage} value={stage}>
+                    {STAGE_META[stage].label}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
 
           <ol className="relative space-y-3 border-l border-border pl-5">
-            {feed.events.map((event) => {
+            {visibleEvents.map((event) => {
               const meta = STAGE_META[event.stage]
               const Icon = meta.icon
               return (
@@ -208,7 +247,82 @@ export function ProjectActivityPage() {
               )
             })}
           </ol>
-        </>
+          </div>
+          <aside className="min-w-0 space-y-4 lg:sticky lg:top-20 lg:self-start">
+            <section className="rounded-card border border-border bg-surface p-4 shadow-card sm:p-5">
+              <div className="flex items-center gap-2">
+                <span className="grid size-8 place-items-center rounded-control bg-primary-subtle text-primary">
+                  {latestStage ? (
+                    <latestStage.icon aria-hidden="true" size={15} />
+                  ) : (
+                    <Circle aria-hidden="true" size={15} />
+                  )}
+                </span>
+                <h2 className="text-sm font-semibold text-foreground">
+                  Current task
+                </h2>
+              </div>
+              <dl className="mt-4 space-y-3 text-xs">
+                <div>
+                  <dt className="text-muted">Project</dt>
+                  <dd className="mt-1 break-words font-medium text-foreground">
+                    {project.name}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Stage</dt>
+                  <dd className="mt-1 font-medium text-foreground">
+                    {latestStage ? latestStage.label : '—'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Status</dt>
+                  <dd className="mt-1">
+                    <span
+                      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                        statusLabel === 'In progress'
+                          ? 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
+                          : statusLabel === 'Failed'
+                            ? 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300'
+                            : statusLabel === 'Completed'
+                              ? 'bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300'
+                              : 'bg-canvas text-muted'
+                      }`}
+                    >
+                      {statusLabel}
+                    </span>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Logs</dt>
+                  <dd className="mt-1 space-y-1.5">
+                    {feed.events.slice(0, 3).map((event) => (
+                      <p
+                        key={event.id}
+                        className="break-words rounded-control bg-canvas px-2 py-1.5 leading-4 text-foreground"
+                      >
+                        {event.message}
+                      </p>
+                    ))}
+                    {feed.events.length === 0 && (
+                      <p className="text-muted">No events recorded yet.</p>
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted">Errors &amp; retries</dt>
+                  <dd className="mt-1 font-medium text-foreground">
+                    {recentErrors > 0
+                      ? `${recentErrors} recent error${recentErrors === 1 ? '' : 's'} · automatic retries enabled`
+                      : 'No current errors · automatic retries enabled'}
+                  </dd>
+                </div>
+              </dl>
+            </section>
+          </aside>
+        </div>
+          )
+        })()
       ) : null}
     </div>
   )

@@ -10,7 +10,7 @@ ProjectThemePreference = Literal["light", "dark", "both"]
 DesignFidelity = Literal["close-reference", "inspired-reference"]
 SourceType = Literal["website_url", "screenshot", "figma"]
 ProjectStatus = Literal["draft"]
-ScreenshotType = Literal["image/png", "image/jpeg", "image/webp"]
+ScreenshotType = Literal["image/png", "image/jpeg", "image/webp", "image/svg+xml"]
 FigmaConnectionStatus = Literal[
     "not_requested",
     "pending",
@@ -22,7 +22,7 @@ FigmaConnectionStatus = Literal[
 MAX_PROJECT_NAME_LENGTH = 80
 MAX_DESCRIPTION_LENGTH = 500
 MAX_SCREENSHOT_COUNT = 5
-MAX_SCREENSHOT_SIZE_BYTES = 10 * 1024 * 1024
+MAX_SCREENSHOT_SIZE_BYTES = 20 * 1024 * 1024  # B2/R13:20 MB per file
 MAX_FIGMA_URL_LENGTH = 2048
 MAX_FIGMA_NODE_ID_LENGTH = 128
 
@@ -122,6 +122,9 @@ class ScreenshotMetadata(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     type: ScreenshotType
     size: int = Field(gt=0, le=MAX_SCREENSHOT_SIZE_BYTES)
+    # Server-assigned for uploaded image bytes; null for metadata-only entries.
+    id: str | None = Field(default=None, max_length=64)
+    file_url: str | None = Field(default=None, max_length=512)
 
     @field_validator("name", mode="before")
     @classmethod

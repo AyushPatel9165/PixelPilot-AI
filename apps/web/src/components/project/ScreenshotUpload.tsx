@@ -70,7 +70,7 @@ export function ScreenshotUpload({
         <input
           id="reference-screenshots"
           type="file"
-          accept="image/png,image/jpeg,image/webp"
+          accept="image/png,image/jpeg,image/webp,image/svg+xml"
           multiple
           className="peer sr-only"
           aria-invalid={Boolean(error || sourceError)}
@@ -91,13 +91,14 @@ export function ScreenshotUpload({
             Drop screenshots here or <span className="text-primary underline underline-offset-2">browse files</span>
           </span>
           <span id="screenshot-guidance" className="mt-1 text-xs leading-5 text-muted">
-            PNG, JPG, or WebP · up to 10 MB each · max {MAX_REFERENCE_SCREENSHOTS} images
+            PNG, JPG, WebP, or SVG · up to 20 MB each · max {MAX_REFERENCE_SCREENSHOTS} images
           </span>
         </label>
       </div>
 
       <p className="mt-2 text-xs leading-5 text-muted">
-        Image previews are temporary. The backend saves screenshot filenames and metadata only, not image files.
+        Files are stored locally by the API (never sent to third parties) and
+        appear in the analysis reference preview after the project is created.
       </p>
 
       {(error || sourceError) && (
