@@ -197,3 +197,25 @@ def test_read_generated_file_missing_file(client: TestClient):
         params={"path": "does-not-exist.tsx"},
     )
     assert response.status_code == 404, response.text
+
+
+def test_page_module_skips_section_import_when_no_blocks():
+    """Sparse pages (zero sections) must not import an unused Section —
+    the generated tsconfig enables noUnusedLocals and QA typecheck fails."""
+    from app.services.code_generator import _build_page_module
+
+    empty = _build_page_module(
+        index=1, page_name="Home", site_title="Site",
+        page_description="desc", blocks=[], primary_font=None,
+    )
+    assert "components/Section" not in empty
+    assert "Button" in empty  # header buttons always render
+    assert "No content sections were observed" in empty
+
+    populated = _build_page_module(
+        index=1, page_name="Home", site_title="Site",
+        page_description="desc", blocks=[("id", "Heading", "Body")],
+        primary_font=None,
+    )
+    assert "components/Section" in populated
+    assert "<Section" in populated
