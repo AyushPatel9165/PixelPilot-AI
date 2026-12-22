@@ -7,6 +7,7 @@ analyses, design manifests, generation runs and QA reports.
 
 import io
 import json
+import re
 import zipfile
 from pathlib import Path
 from uuid import UUID
@@ -227,5 +228,148 @@ def export_archive(
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',
             "Content-Length": str(len(payload)),
+        },
+    )
+
+
+def _agent_readme(project, report: dict, has_payload: bool) -> str:
+    payload_note = (
+        "- `figma/payload.json` — the exact, well-formatted payload the "
+        "plugin renders from (schema `pixelpilot.figma-payload/1`)."
+        if has_payload
+        else "- `figma/payload.json` — unavailable (no design manifest yet)."
+    )
+    return f"""# PixelPilot AI — Agent Deliverable
+
+Generated for **{project.name}** at {report['generated_at']}.
+
+This bundle was produced end-to-end from a single website reference:
+analysis → design system → Figma payload → code → QA.
+
+## Contents
+
+- `code/` — the full generated frontend (App Router, static route).
+- `figma/payload.json` — Figma-ready component payload.
+- `figma/README.md` — how to render the frames inside Figma (plugin).
+- `reports/VALIDATION.md` — the design + delivery checklist (human-readable).
+- `reports/validation.json` — the same report as JSON.
+
+## Run the code
+
+```bash
+cd code
+npm install
+npm run dev     # http://localhost:5173
+```
+
+## Render in Figma
+
+See `figma/README.md`. The Figma REST API is **read-only** for design
+content, so frames are created through the bundled PixelPilot Figma
+plugin — `figma/payload.json` is the exact data it renders.
+
+## Validation status
+
+**{report['status'].upper()}** — {report['summary']['passed']} passed ·
+{report['summary']['warning']} warning(s) · {report['summary']['failed']}
+failed of {report['summary']['total']} checks. Details in
+`reports/VALIDATION.md`.
+
+{payload_note}
+"""
+
+
+def _figma_plugin_readme(project) -> str:
+    return f"""# Rendering this payload in Figma
+
+The Figma REST API and the Figma connector are **read-only** for design
+content — frames cannot be created through the API. PixelPilot therefore
+ships a Figma plugin that renders the payload locally inside your file.
+
+## Steps
+
+1. Open Figma → open your design file.
+2. Run the **PixelPilot** plugin (`tools/figma-plugin` in the project
+   repo): Plugins → Development → Import plugin from manifest.
+3. With the PixelPilot API running, the plugin fetches this project's
+   payload automatically:
+   `GET /api/v1/projects/{project.id}/figma/payload`
+   (or paste `payload.json` from this folder if the plugin asks for a file).
+4. The plugin creates one editable frame per payload frame at its real
+   width —1440 /768 /390 — with sections, tokens, typography and buttons.
+
+## Reference
+
+- Project: {project.name}
+- Payload schema: `pixelpilot.figma-payload/1`
+- Frames: desktop / tablet / mobile — edit anything after import; frames
+  are ordinary Figma frames, not flattened images.
+"""
+
+
+@router.get(
+    "/{project_id}/export/agent.zip",
+    responses={**ERROR_RESPONSES, 200: {"content": {"application/zip": {}}}},
+    summary="Download the agent delivery bundle (ZIP)",
+    description=(
+        "The one-zip handoff: generated `code/`, `figma/payload.json` + "
+        "plugin instructions, `reports/VALIDATION.md` checklist and the "
+        "JSON validation report."
+    ),
+)
+def export_agent_bundle(
+    project_id: UUID,
+    session: Session = Depends(get_db),
+) -> Response:
+    project = _load_project(session, project_id)
+    root = GENERATED_ROOT / str(project_id)
+    if not (root / "package.json").exists():
+        raise ExportRequiresGenerationError(
+            "code has not been generated for this project yet"
+        )
+
+    from app.services.design_validation import (
+        build_design_validation,
+        render_validation_markdown,
+    )
+    from app.services.figma_payload_service import build_figma_payload
+
+    report = build_design_validation(session, project_id)
+    try:
+        payload = build_figma_payload(session, project_id)
+    except Exception:  # noqa: BLE001 - bundle must not fail on payload build
+        payload = None
+
+    payload_json = json.dumps(payload, indent=2) if payload else "{}"
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(
+            "README.md", _agent_readme(project, report, payload is not None)
+        )
+        archive.writestr("reports/validation.json",
+                         json.dumps(report, indent=2))
+        archive.writestr("reports/VALIDATION.md",
+                         render_validation_markdown(report))
+        archive.writestr("figma/payload.json", payload_json)
+        archive.writestr("figma/README.md", _figma_plugin_readme(project))
+        for path in root.rglob("*"):
+            if not path.is_file():
+                continue
+            relative = path.relative_to(root)
+            if any(part in _EXCLUDED_DIRS for part in relative.parts):
+                continue
+            if path.suffix in _EXCLUDED_SUFFIXES:
+                continue
+            archive.write(path, arcname=str(Path("code") / relative))
+
+    slug = re.sub(r"[^a-z0-9]+", "-", project.name.lower()).strip("-")[:40]
+    filename = f"pixelpilot-agent-{slug or project_id}.zip"
+    payload_bytes = buffer.getvalue()
+    return Response(
+        content=payload_bytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Length": str(len(payload_bytes)),
         },
     )

@@ -14,6 +14,8 @@ export function AppShell() {
 
   const pageTitle = pathname === '/dashboard'
     ? 'Dashboard'
+    : pathname === '/agent'
+      ? 'AI Agent'
     : pathname === '/projects/new'
       ? 'Create new project'
       : pathname.endsWith('/analysis')

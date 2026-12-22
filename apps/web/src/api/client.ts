@@ -72,9 +72,16 @@ function getErrorFromResponse(status: number, payload: unknown) {
     ? 'The API could not complete the request. Please try again.'
     : typeof detail === 'string'
       ? detail
-      : `The request failed with status ${status}.`
+      : isRecord(detail) && typeof detail.message === 'string'
+        ? detail.message
+        : `The request failed with status ${status}.`
 
   return new ApiError(message, 'http', status, issues)
+}
+
+/** Absolute URL for a file download (same base rules as apiRequest). */
+export function apiFileUrl(path: string): string {
+  return `${getApiBaseUrl()}${path}`
 }
 
 export async function apiRequest<T>(

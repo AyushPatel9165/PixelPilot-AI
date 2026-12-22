@@ -2,6 +2,7 @@ from fastapi import APIRouter
 
 from app.api.routes import (
     activity,
+    agents,
     analyses,
     design_manifests,
     export,
@@ -38,3 +39,7 @@ api_router.include_router(preview.router, prefix="/projects", tags=["preview"])
 api_router.include_router(activity.router, prefix="/projects", tags=["activity"])
 api_router.include_router(export.router, prefix="/projects", tags=["export"])
 api_router.include_router(figma.router, tags=["figma"])
+api_router.include_router(agents.router, tags=["agents"])
+api_router.include_router(
+    agents.project_router, prefix="/projects", tags=["agents"]
+)

@@ -1,0 +1,356 @@
+"""Design + delivery validation checklist — the agent's report card.
+
+Aggregates the real artifacts (analysis, manifest, Figma payload, code
+generation, QA) into a well-formatted pass/warning/fail checklist so a
+delivery can be verified at a glance. Pure read-only inspection.
+"""
+
+import re
+from datetime import datetime, timezone
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.exceptions import DesignManifestNotFoundError, ProjectNotFoundError
+from app.models.analysis import Analysis
+from app.models.design_manifest import DesignManifest
+from app.models.generation import GenerationRun
+from app.models.project import Project
+from app.models.qa import QARun
+from app.services.figma_payload_service import build_figma_payload
+
+_HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+_REALISTIC_FRAME_WIDTHS = {1440, 768, 390}
+
+
+def _entry(check_id: str, label: str, status: str, detail: str) -> dict:
+    return {"id": check_id, "label": label, "status": status, "detail": detail}
+
+
+def _unwrap(node, default=None):
+    """Analysis results wrap values as {provenance, value, ...}."""
+    if isinstance(node, dict) and "provenance" in node and "value" in node:
+        return node["value"]
+    return default if node is None else node
+
+
+def _latest(session: Session, model, project_id: UUID):
+    return session.execute(
+        select(model)
+        .where(model.project_id == project_id)
+        .order_by(model.created_at.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+
+
+def build_design_validation(session: Session, project_id: UUID) -> dict:
+    project = session.get(Project, project_id)
+    if project is None:
+        raise ProjectNotFoundError(project_id)
+
+    checks: list[dict] = []
+
+    # ──1. Website analysis ──
+    analysis = _latest(session, Analysis, project_id)
+    if analysis is None:
+        checks.append(_entry(
+            "analysis_complete", "Website analysis completed", "failed",
+            "No analysis run yet — start the pipeline.",
+        ))
+    elif analysis.status != "completed":
+        checks.append(_entry(
+            "analysis_complete", "Website analysis completed", "failed",
+            f"Latest analysis status: {analysis.status}.",
+        ))
+    else:
+        result = analysis.result or {}
+        sections = _unwrap(result.get("sections"), []) or []
+        colors = _unwrap(result.get("colors"), []) or []
+        checks.append(_entry(
+            "analysis_complete", "Website analysis completed", "passed",
+            f"{len(sections)} sections, {len(colors)} colors extracted "
+            f"(mode: {analysis.mode}).",
+        ))
+
+    # ──2. Design manifest ──
+    manifest_row = session.execute(
+        select(DesignManifest)
+        .where(DesignManifest.project_id == project_id)
+        .order_by(DesignManifest.version.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if manifest_row is None:
+        checks.append(_entry(
+            "design_manifest", "Design manifest generated", "failed",
+            "No manifest yet — run the design-system stage.",
+        ))
+        manifest = None
+    else:
+        manifest = manifest_row.manifest_payload or {}
+        extraction = manifest.get("extraction") or {}
+        missing = extraction.get("missing_fields") or []
+        checks.append(_entry(
+            "design_manifest", "Design manifest generated", "passed",
+            f"Version {manifest_row.version}"
+            + (f"; {len(missing)} field(s) inferred and disclosed: "
+               f"{', '.join(missing)}." if missing else "; all fields observed."),
+        ))
+
+    # ──3. Color tokens (realistic, valid hex) ──
+    styles = (manifest or {}).get("styles") or {}
+    color_entries = styles.get("colors") or []
+    invalid = [
+        c.get("value") for c in color_entries
+        if not isinstance(c.get("value"), str) or not _HEX_RE.match(c["value"])
+    ]
+    if len(color_entries) < 3:
+        checks.append(_entry(
+            "color_tokens", "Color tokens valid", "failed",
+            f"Only {len(color_entries)} color(s) extracted — need at least3.",
+        ))
+    elif invalid:
+        checks.append(_entry(
+            "color_tokens", "Color tokens valid", "failed",
+            f"Invalid hex value(s): {', '.join(str(v) for v in invalid[:4])}.",
+        ))
+    else:
+        checks.append(_entry(
+            "color_tokens", "Color tokens valid", "passed",
+            f"{len(color_entries)} colors, all valid6-digit hex.",
+        ))
+
+    # ──4. Typography ──
+    typography = styles.get("typography") or []
+    if not typography:
+        checks.append(_entry(
+            "typography", "Typography extracted", "failed",
+            "No typography entries in the manifest.",
+        ))
+    else:
+        families = sorted({
+            str(t.get("family") or t.get("font_family") or "—")
+            for t in typography if isinstance(t, dict)
+        })
+        checks.append(_entry(
+            "typography", "Typography extracted", "passed",
+            f"{len(typography)} styles across {len(families)} famil(ies): "
+            f"{', '.join(families[:3])}.",
+        ))
+
+    # ──5. Spacing / radius disclosure (static analysis limits) ──
+    if manifest is None:
+        checks.append(_entry(
+            "spacing_disclosure", "Spacing & radius disclosed", "failed",
+            "No manifest to inspect.",
+        ))
+    else:
+        missing = ((manifest.get("extraction") or {}).get("missing_fields")) or []
+        relevant = [f for f in missing if f in
+                    {"spacing_scale", "border_radius", "shadows", "layout_metrics"}]
+        if relevant:
+            checks.append(_entry(
+                "spacing_disclosure", "Spacing & radius disclosed", "warning",
+                "Not observable by static analysis — built-in scale applied "
+                f"and disclosed: {', '.join(relevant)}.",
+            ))
+        else:
+            checks.append(_entry(
+                "spacing_disclosure", "Spacing & radius disclosed", "passed",
+                "Spacing scale, radii and layout metrics observed in the source.",
+            ))
+
+    # ──6. Figma payload ──
+    payload = None
+    if manifest_row is None:
+        checks.append(_entry(
+            "figma_payload", "Figma payload well-formatted", "failed",
+            "No manifest — payload cannot be built.",
+        ))
+    else:
+        try:
+            payload = build_figma_payload(session, project_id)
+        except DesignManifestNotFoundError:
+            payload = None
+        if payload is None:
+            checks.append(_entry(
+                "figma_payload", "Figma payload well-formatted", "failed",
+                "Payload build returned nothing.",
+            ))
+        elif payload.get("schema") != "pixelpilot.figma-payload/1":
+            checks.append(_entry(
+                "figma_payload", "Figma payload well-formatted", "failed",
+                f"Unexpected schema: {payload.get('schema')!r}.",
+            ))
+        else:
+            checks.append(_entry(
+                "figma_payload", "Figma payload well-formatted", "passed",
+                "Schema pixelpilot.figma-payload/1 with manifest v"
+                f"{payload.get('manifest_version')} linkage.",
+            ))
+
+    # ──7. Frame dimensions (realistic numbers) ──
+    frames = (payload or {}).get("frames") or []
+    if payload is None or not frames:
+        checks.append(_entry(
+            "frame_dimensions", "Frame dimensions realistic", "failed",
+            "No frames in the payload.",
+        ))
+    else:
+        bad = [f for f in frames if f.get("width") not in _REALISTIC_FRAME_WIDTHS]
+        empty_sections = [f for f in frames if not f.get("sections")]
+        if bad:
+            checks.append(_entry(
+                "frame_dimensions", "Frame dimensions realistic", "failed",
+                "Frame width(s) outside the design breakpoints "
+                f"(1440/768/390): "
+                + ", ".join(f"{f.get('name')}={f.get('width')}" for f in bad[:3])
+                + ".",
+            ))
+        elif empty_sections:
+            checks.append(_entry(
+                "frame_dimensions", "Frame dimensions realistic", "failed",
+                f"{len(empty_sections)} frame(s) have no sections.",
+            ))
+        else:
+            detail = "; ".join(
+                f"{f.get('name')}: {f.get('width')}px, {len(f.get('sections') or [])} sections"
+                for f in frames[:3]
+            )
+            checks.append(_entry(
+                "frame_dimensions", "Frame dimensions realistic", "passed", detail + ".",
+            ))
+
+    # ──8. Payload tokens ──
+    tokens = (payload or {}).get("tokens") or {}
+    token_colors = tokens.get("colors") or []
+    font = tokens.get("font")
+    if payload is None:
+        checks.append(_entry(
+            "payload_tokens", "Payload tokens complete", "failed",
+            "No payload to inspect.",
+        ))
+    elif len(token_colors) < 3 or not font:
+        checks.append(_entry(
+            "payload_tokens", "Payload tokens complete", "failed",
+            f"{len(token_colors)} token colors, font={'set' if font else 'missing'} "
+            "— need ≥3 colors and a font.",
+        ))
+    else:
+        checks.append(_entry(
+            "payload_tokens", "Payload tokens complete", "passed",
+            f"{len(token_colors)} colors · font {font}.",
+        ))
+
+    # ──9. Buttons ──
+    buttons = (payload or {}).get("buttons") or []
+    if payload is None:
+        checks.append(_entry(
+            "buttons_extracted", "Buttons extracted", "failed",
+            "No payload to inspect.",
+        ))
+    elif not buttons:
+        checks.append(_entry(
+            "buttons_extracted", "Buttons extracted", "warning",
+            "No button components detected in the reference.",
+        ))
+    else:
+        labels = ", ".join(
+            (
+                str(b.get("label") or b.get("text") or "?")
+                if isinstance(b, dict)
+                else str(b)
+            )
+            for b in buttons[:3]
+        )
+        checks.append(_entry(
+            "buttons_extracted", "Buttons extracted", "passed",
+            f"{len(buttons)} button(s): {labels}.",
+        ))
+
+    # ──10. Code generation ──
+    generation = _latest(session, GenerationRun, project_id)
+    if generation is None or generation.status != "completed" or generation.file_count < 1:
+        checks.append(_entry(
+            "code_generated", "Code generated", "failed",
+            "No completed generation run yet.",
+        ))
+    else:
+        checks.append(_entry(
+            "code_generated", "Code generated", "passed",
+            f"{generation.file_count} files, manifest v{generation.manifest_version}.",
+        ))
+
+    # ──11. QA validation ──
+    qa = _latest(session, QARun, project_id)
+    if qa is None or qa.status != "completed":
+        checks.append(_entry(
+            "qa_validation", "QA validation passed", "failed",
+            "No completed QA run yet.",
+        ))
+    elif qa.failed_count > 0:
+        checks.append(_entry(
+            "qa_validation", "QA validation passed", "failed",
+            f"{qa.failed_count} of {len(qa.checks)} checks failed.",
+        ))
+    elif qa.passed_count < 1:
+        checks.append(_entry(
+            "qa_validation", "QA validation passed", "failed",
+            "QA completed with no passing checks recorded.",
+        ))
+    else:
+        checks.append(_entry(
+            "qa_validation", "QA validation passed", "passed",
+            f"{qa.passed_count}/{len(qa.checks)} checks passed"
+            + (f", auto-fix attempts {qa.fix_attempts}." if qa.fix_attempts
+               else "."),
+        ))
+
+    passed = sum(1 for c in checks if c["status"] == "passed")
+    warning = sum(1 for c in checks if c["status"] == "warning")
+    failed = sum(1 for c in checks if c["status"] == "failed")
+
+    return {
+        "schema": "pixelpilot.design-validation/1",
+        "project_id": str(project_id),
+        "project_name": project.name,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "status": "passed" if failed == 0 else "failed",
+        "summary": {
+            "passed": passed,
+            "warning": warning,
+            "failed": failed,
+            "total": len(checks),
+        },
+        "checks": checks,
+    }
+
+
+def render_validation_markdown(report: dict) -> str:
+    """Well-formatted Markdown rendering of a validation report."""
+    icon = {"passed": "✅", "warning": "⚠️", "failed": "❌"}
+    lines = [
+        "# PixelPilot Design Validation",
+        "",
+        f"- **Project:** {report['project_name']}",
+        f"- **Generated:** {report['generated_at']}",
+        f"- **Status:** {'PASSED' if report['status'] == 'passed' else 'FAILED'}",
+        "",
+        "| # | Check | Status | Detail |",
+        "|---|-------|--------|--------|",
+    ]
+    for index, check in enumerate(report["checks"], start=1):
+        detail = check["detail"].replace("|", "\\|")
+        lines.append(
+            f"| {index} | {check['label']} | "
+            f"{icon[check['status']]} {check['status']} | {detail} |"
+        )
+    summary = report["summary"]
+    lines += [
+        "",
+        f"**Summary:** {summary['passed']} passed · "
+        f"{summary['warning']} warning(s) · {summary['failed']} failed "
+        f"of {summary['total']} checks.",
+        "",
+    ]
+    return "\n".join(lines)

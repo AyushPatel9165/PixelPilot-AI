@@ -1,4 +1,5 @@
 import { BrowserRouter, Route, Routes } from 'react-router-dom'
+import { AgentPage } from './pages/AgentPage'
 import { AppShell } from './components/layout/AppShell'
 import { CreateProjectPage } from './pages/CreateProjectPage'
 import { DashboardPage } from './pages/DashboardPage'
@@ -25,6 +26,7 @@ export default function App() {
           <Route path="/" element={<HomePage />} />
           <Route element={<AppShell />}>
             <Route path="dashboard" element={<DashboardPage />} />
+          <Route path="agent" element={<AgentPage />} />
             <Route path="projects/new" element={<CreateProjectPage />} />
             <Route path="projects/:projectId" element={<ProjectWorkspaceLayout />}>
               <Route index element={<ProjectOverviewPage />} />

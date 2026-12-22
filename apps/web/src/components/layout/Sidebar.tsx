@@ -175,6 +175,19 @@ export function Sidebar({ mobile = false, onNavigate }: SidebarProps) {
           <FolderPlus aria-hidden="true" size={16} />
           <span className="ml-2">New Project</span>
         </NavLink>
+        <NavLink
+          to="/agent"
+          className={({ isActive }) =>
+            `flex items-center rounded-control px-2 py-2 text-sm transition-colors ${
+              isActive
+                ? 'bg-primary-subtle font-medium text-primary'
+                : 'text-muted hover:bg-canvas hover:text-foreground'
+            }`
+          }
+        >
+          <Sparkles aria-hidden="true" size={16} />
+          <span className="ml-2">AI Agent</span>
+        </NavLink>
       </nav>
 
       <p className="mb-2 mt-6 px-2 text-[10px] font-semibold tracking-[0.12em] text-muted">
