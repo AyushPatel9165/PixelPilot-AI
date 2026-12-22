@@ -12,6 +12,7 @@ import {
   Sparkles,
   Monitor,
   PackageCheck,
+  Home,
 } from 'lucide-react'
 import { apiRequest } from '../../api/client'
 import { listProjects } from '../../api/projects'
@@ -147,6 +148,21 @@ export function Sidebar({ mobile = false, onNavigate }: SidebarProps) {
       </p>
       <nav aria-label="Workspace" className="space-y-1">
         <NavLink
+          to="/"
+          end
+          onClick={onNavigate}
+          className={({ isActive }) =>
+            `flex min-h-9 items-center rounded-control px-3 text-sm font-medium transition-colors ${
+              isActive
+                ? 'bg-primary-subtle text-foreground'
+                : 'text-muted hover:bg-surface hover:text-foreground'
+            }`
+          }
+        >
+          <Home aria-hidden="true" size={16} />
+          <span className="ml-2">Home</span>
+        </NavLink>
+        <NavLink
           to="/dashboard"
           end
           onClick={onNavigate}
@@ -177,11 +193,12 @@ export function Sidebar({ mobile = false, onNavigate }: SidebarProps) {
         </NavLink>
         <NavLink
           to="/agent"
+          onClick={onNavigate}
           className={({ isActive }) =>
-            `flex items-center rounded-control px-2 py-2 text-sm transition-colors ${
+            `flex min-h-9 items-center rounded-control px-3 text-sm font-medium transition-colors ${
               isActive
-                ? 'bg-primary-subtle font-medium text-primary'
-                : 'text-muted hover:bg-canvas hover:text-foreground'
+                ? 'bg-primary-subtle text-foreground'
+                : 'text-muted hover:bg-surface hover:text-foreground'
             }`
           }
         >
