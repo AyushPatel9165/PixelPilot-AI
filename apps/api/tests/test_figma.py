@@ -153,10 +153,51 @@ def test_bridge_feed_empty_before_any_manifest(client: TestClient):
     assert body["payload"] is None
 
 
-def test_bridge_feed_returns_latest_payload_and_tracks_since(
+def test_bridge_feed_withheld_until_validation_passes(
     client: TestClient,
 ):
+    """Manifest alone is not enough — the delivery checklist must pass.
+
+    A freshly imported manifest has no completed analysis/QA yet, so the
+    real validation report fails and the feed must not hand a payload to
+    the plugin (Figma only receives validated output).
+    """
     from tests.test_design_manifests import create_project, valid_manifest
+
+    project_id = create_project(client)
+    imported = client.post(
+        f"/api/v1/projects/{project_id}/manifests",
+        json=valid_manifest(),
+    )
+    assert imported.status_code == 201, imported.text
+
+    feed = client.get("/api/v1/figma/bridge/feed")
+    assert feed.status_code == 200, feed.text
+    body = feed.json()
+    assert body["validation"] == "failed", body
+    assert body["has_update"] is False, "unvalidated project must be gated"
+    assert body["payload"] is None, "no payload before validation passes"
+    assert body["key"] == f"{project_id}:1"
+
+    # Gating wins even when the plugin's `since` is stale.
+    stale = client.get(
+        "/api/v1/figma/bridge/feed?since=00000000-0000-0000-0000-000000000000:9"
+    )
+    assert stale.json()["has_update"] is False
+    assert stale.json()["payload"] is None
+
+
+def test_bridge_feed_serves_validated_payload_and_tracks_since(
+    client: TestClient,
+    monkeypatch,
+):
+    """Once validation is green, the feed serves + `since` dedupes."""
+    from tests.test_design_manifests import create_project, valid_manifest
+
+    monkeypatch.setattr(
+        "app.services.design_validation.build_design_validation",
+        lambda session, project_id: {"status": "passed", "checks": []},
+    )
 
     project_id = create_project(client)
     imported = client.post(
@@ -170,6 +211,7 @@ def test_bridge_feed_returns_latest_payload_and_tracks_since(
     assert feed.status_code == 200, feed.text
     body = feed.json()
     expected_key = f"{project_id}:1"
+    assert body["validation"] == "passed"
     assert body["has_update"] is True
     assert body["key"] == expected_key
     assert body["project_id"] == project_id

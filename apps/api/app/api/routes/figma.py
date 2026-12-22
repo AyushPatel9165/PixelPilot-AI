@@ -156,13 +156,18 @@ def get_figma_payload(
         "manifest-backed payload with a `key` (project:version). The "
         "plugin compares `key` with the last one it rendered (stored in "
         "plugin data) and builds frames only when it changes — zero "
-        "clicks per project once Auto is on."
+        "clicks per project once Auto is on. The payload is withheld "
+        "until the project's delivery validation checklist passes "
+        "(analysis → manifest → tokens → payload → frames → code → QA), "
+        "so Figma only ever receives validated, well-formed output; "
+        "`validation` reports the current checklist status."
     ),
 )
 def get_figma_bridge_feed(
     since: str | None = Query(default=None, max_length=128),
     session: Session = Depends(get_db),
 ) -> FigmaBridgeFeedRead:
+    from app.services.design_validation import build_design_validation
     from app.services.figma_payload_service import build_figma_payload
 
     latest = session.execute(
@@ -176,10 +181,27 @@ def get_figma_bridge_feed(
     payload = build_figma_payload(session, latest.project_id)
     project = session.get(Project, latest.project_id)
     key = f"{latest.project_id}:{latest.version}"
+
+    # Delivery gate: serve only when the full validation checklist is
+    # green — incomplete projects (missing analysis, QA not finished,
+    # failed checks) never reach the Figma canvas.
+    report = build_design_validation(session, latest.project_id)
+    validation = str(report.get("status") or "failed")
+    if validation != "passed":
+        return FigmaBridgeFeedRead(
+            has_update=False,
+            key=key,
+            project_id=latest.project_id,
+            project_name=project.name if project else None,
+            validation=validation,
+            payload=None,
+        )
+
     return FigmaBridgeFeedRead(
         has_update=since != key,
         key=key,
         project_id=latest.project_id,
         project_name=project.name if project else None,
+        validation=validation,
         payload=payload,
     )

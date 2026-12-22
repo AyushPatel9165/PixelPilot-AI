@@ -304,7 +304,11 @@ Tick **"Auto-render new projects (bridge)"** in the plugin once. It then
 polls `GET /api/v1/figma/bridge/feed` every5s and renders any newer
 payload by itself — keep the plugin open and every completed project
 lands in Figma automatically. The last rendered key is stored in the
-file's plugin data, so nothing is ever rendered twice.
+file's plugin data, so nothing is ever rendered twice. The feed only
+serves a payload once the project's **delivery validation checklist
+passes** (analysis → manifest → tokens → payload → frames → code + QA);
+until then it reports `validation: "failed"` with no payload — Figma
+only ever receives validated output.
 
 ## Reference
 

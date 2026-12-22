@@ -50,7 +50,11 @@ GET /api/v1/figma/bridge/feed?since=<last-rendered-key>
 ```
 
 - The feed returns the newest manifest-backed payload with a
-  `key` (`project_id:manifest_version`).
+  `key` (`project_id:manifest_version`) — but only once the project's
+  **delivery validation checklist passes** (analysis → manifest →
+  tokens → payload → frame dimensions → code → QA). Until then the
+  response carries `validation: "failed"` and no payload, so Figma
+  only ever receives validated, well-formed output.
 - When the key differs from the last render (stored in the file's root
   plugin data), the plugin builds the frames and stores the new key —
   so nothing is ever rendered twice, even across plugin restarts.

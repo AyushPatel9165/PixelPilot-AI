@@ -55,4 +55,13 @@ class FigmaBridgeFeedRead(BaseModel):
     key: str | None = Field(default=None, max_length=128)
     project_id: UUID | None = None
     project_name: str | None = Field(default=None, max_length=255)
+    validation: str | None = Field(
+        default=None,
+        max_length=16,
+        description=(
+            "Delivery validation checklist status for the newest project: "
+            "'passed' or 'failed'. The feed never serves a payload until "
+            "this is 'passed' — Figma only receives validated output."
+        ),
+    )
     payload: FigmaPayloadRead | None = None
