@@ -100,7 +100,7 @@ export function ProjectExportPage() {
         </section>
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
-          <section className="rounded-card border border-border bg-surface p-4 shadow-card sm:p-5">
+          <section className="min-w-0 break-words rounded-card border border-border bg-surface p-4 shadow-card sm:p-5">
             <div className="flex items-center gap-3">
               <span className="grid size-9 shrink-0 place-items-center rounded-control bg-primary-subtle text-primary">
                 <Download aria-hidden="true" size={17} />
@@ -130,7 +130,7 @@ export function ProjectExportPage() {
             </ul>
           </section>
 
-          <section className="rounded-card border border-border bg-surface p-4 shadow-card sm:p-5">
+          <section className="min-w-0 break-words rounded-card border border-border bg-surface p-4 shadow-card sm:p-5">
             <div className="flex items-center gap-3">
               <span className="grid size-9 shrink-0 place-items-center rounded-control bg-primary-subtle text-primary">
                 <FileJson aria-hidden="true" size={17} />
@@ -160,7 +160,7 @@ export function ProjectExportPage() {
             </ul>
           </section>
 
-          <section className="rounded-card border border-border bg-surface p-4 shadow-card sm:p-5 lg:col-span-2">
+          <section className="min-w-0 break-words rounded-card border border-border bg-surface p-4 shadow-card sm:p-5 lg:col-span-2">
             <div className="flex items-center gap-3">
               <span className="grid size-9 shrink-0 place-items-center rounded-control bg-primary-subtle text-primary">
                 <FolderGit2 aria-hidden="true" size={17} />

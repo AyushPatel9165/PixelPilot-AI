@@ -59,10 +59,11 @@ def test_pipeline_live_mode_requires_project_url(client: TestClient):
     assert "website URL" in response.json()["detail"]
 
 
-def test_pipeline_latest_404_before_any_run(client: TestClient):
+def test_pipeline_latest_null_before_any_run(client: TestClient):
     project_id = _create_project(client)
     response = client.get(f"/api/v1/projects/{project_id}/pipeline")
-    assert response.status_code == 404, response.text
+    assert response.status_code == 200, response.text
+    assert response.json() is None
 
 
 def test_full_pipeline_fixture_mode(client: TestClient):

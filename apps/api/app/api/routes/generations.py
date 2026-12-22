@@ -5,7 +5,6 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import GenerationRunNotFoundError
 from app.db.database import get_db
 from app.schemas.common import ErrorResponse
 from app.schemas.generation import GenerationRunRead
@@ -50,23 +49,23 @@ def generate_code(
 
 @router.get(
     "/{project_id}/generation",
-    response_model=GenerationRunRead,
+    response_model=GenerationRunRead | None,
     responses={
         **ERROR_RESPONSES,
         404: {
             "model": ErrorResponse,
-            "description": "Project or generation run not found",
+            "description": "Project not found",
         },
     },
-    summary="Get the latest code-generation run",
+    summary="Get the latest code-generation run (null when none exists yet)",
 )
 def get_latest_generation(
     project_id: UUID,
     session: Session = Depends(get_db),
-) -> GenerationRunRead:
+) -> GenerationRunRead | None:
     run = code_generator.get_latest_run(session, project_id)
     if run is None:
-        raise GenerationRunNotFoundError(project_id, "latest")
+        return None
     return run
 
 

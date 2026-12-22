@@ -6,7 +6,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import (
-    PipelineNotFoundError,
     ProjectNotFoundError,
 )
 from app.db.database import get_db
@@ -91,20 +90,20 @@ def start_pipeline(
 
 @router.get(
     "/{project_id}/pipeline",
-    response_model=PipelineRunRead,
+    response_model=PipelineRunRead | None,
     responses=ERROR_RESPONSES,
-    summary="Get the latest pipeline run",
+    summary="Get the latest pipeline run (null when none exists yet)",
 )
 def get_latest_pipeline(
     project_id: UUID,
     session: Session = Depends(get_db),
-) -> PipelineRunRead:
+) -> PipelineRunRead | None:
     project = session.get(Project, project_id)
     if project is None:
         raise ProjectNotFoundError(project_id)
     run = get_latest_run(session, project_id)
     if run is None:
-        raise PipelineNotFoundError(project_id, "latest")
+        return None
     return run
 
 

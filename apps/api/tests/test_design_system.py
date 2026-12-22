@@ -116,7 +116,8 @@ def test_latest_manifest_roundtrip(client: TestClient):
     project_id = _create_project(client)
 
     missing = client.get(f"/api/v1/projects/{project_id}/manifests/latest")
-    assert missing.status_code == 404, missing.text
+    assert missing.status_code == 200, missing.text
+    assert missing.json() is None
 
     _run_fixture_analysis(client, project_id)
     generated = client.post(

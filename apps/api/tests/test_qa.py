@@ -153,7 +153,8 @@ def test_qa_auto_fix_restores_deleted_file(client: TestClient):
     assert (root / "README.md").exists()
 
 
-def test_qa_latest_404_before_any_run(client: TestClient):
+def test_qa_latest_null_before_any_run(client: TestClient):
     project_id = _create_project(client)
     response = client.get(f"/api/v1/projects/{project_id}/qa")
-    assert response.status_code == 404, response.text
+    assert response.status_code == 200, response.text
+    assert response.json() is None

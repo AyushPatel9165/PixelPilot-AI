@@ -63,10 +63,11 @@ def test_payload_unknown_project_returns_404(client: TestClient) -> None:
     assert response.status_code == 404
 
 
-def test_payload_without_manifest_returns_404(client: TestClient) -> None:
+def test_payload_without_manifest_returns_null(client: TestClient) -> None:
     project_id = _create_project(client)
     response = client.get(f"/api/v1/projects/{project_id}/figma/payload")
-    assert response.status_code == 404
+    assert response.status_code == 200
+    assert response.json() is None
 
 
 def test_payload_structure_after_pipeline(client: TestClient) -> None:

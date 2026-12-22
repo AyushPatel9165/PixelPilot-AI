@@ -108,7 +108,8 @@ def test_latest_and_by_id_roundtrip(client: TestClient):
     project_id = _create_project(client)
 
     missing = client.get(f"/api/v1/projects/{project_id}/generation")
-    assert missing.status_code == 404, missing.text
+    assert missing.status_code == 200, missing.text
+    assert missing.json() is None
 
     _prepare_manifest(client, project_id)
     created = client.post(f"/api/v1/projects/{project_id}/generation")

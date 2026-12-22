@@ -5,7 +5,7 @@ function base(projectId: string) {
   return `/api/v1/projects/${encodeURIComponent(projectId)}/manifests`
 }
 
-/** Fetch the latest manifest, or null when none exists yet (404). */
+/** Fetch the latest manifest, or null when none exists yet. */
 export async function getLatestManifest(projectId: string, signal?: AbortSignal) {
   try {
     return await apiRequest<ApiManifestImportResponse>(

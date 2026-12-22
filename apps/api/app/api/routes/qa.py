@@ -68,14 +68,14 @@ def submit_qa(
 
 @router.get(
     "/{project_id}/qa",
-    response_model=QARunRead,
+    response_model=QARunRead | None,
     responses=ERROR_RESPONSES,
-    summary="Get the latest QA run",
+    summary="Get the latest QA run (null when none exists yet)",
 )
 def get_latest_qa(
     project_id: UUID,
     session: Session = Depends(get_db),
-) -> QARunRead:
+) -> QARunRead | None:
     project = session.get(Project, project_id)
     if project is None:
         raise ProjectNotFoundError(project_id)
@@ -86,7 +86,7 @@ def get_latest_qa(
         .limit(1)
     ).scalar_one_or_none()
     if run is None:
-        raise QANotFoundError(project_id, "latest")
+        return None
     return run
 
 

@@ -3,6 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.orm import Session
 
+from app.core.exceptions import DesignManifestNotFoundError
 from app.db.database import get_db
 from app.schemas.common import ErrorResponse
 from app.schemas.design_manifest import (
@@ -82,15 +83,19 @@ def list_manifests(
 
 @router.get(
     "/{project_id}/manifests/latest",
-    response_model=ManifestImportResponse,
+    response_model=ManifestImportResponse | None,
     responses=ERROR_RESPONSES,
-    summary="Get the latest design manifest",
+    summary="Get the latest design manifest (null when none exists yet)",
 )
 def get_latest_manifest(
     project_id: UUID,
     session: Session = Depends(get_db),
-) -> ManifestImportResponse:
-    return design_manifest_service.get_latest_manifest(session, project_id)
+) -> ManifestImportResponse | None:
+    try:
+        return design_manifest_service.get_latest_manifest(session, project_id)
+    except DesignManifestNotFoundError:
+        # No manifest generated yet: an expected state, not a client error.
+        return None
 
 
 @router.post(

@@ -11,6 +11,7 @@ from app.core.exceptions import (
     FigmaTokenNotConfiguredError,
     ProjectNotFoundError,
 )
+from app.core.exceptions import DesignManifestNotFoundError
 from app.db.database import get_db
 from app.models.project import Project
 from app.schemas.common import ErrorResponse
@@ -119,9 +120,9 @@ def verify_figma_file(
 
 @router.get(
     "/projects/{project_id}/figma/payload",
-    response_model=FigmaPayloadRead,
+    response_model=FigmaPayloadRead | None,
     responses=VERIFY_RESPONSES,
-    summary="Get the Figma plugin import payload",
+    summary="Get the Figma plugin import payload (null before the first manifest)",
     description=(
         "Structured design data (tokens, frames, sections, buttons) built "
         "from the latest design manifest and analysis. The bundled Figma "
@@ -132,7 +133,11 @@ def verify_figma_file(
 def get_figma_payload(
     project_id: UUID,
     session: Session = Depends(get_db),
-) -> FigmaPayloadRead:
+) -> FigmaPayloadRead | None:
     from app.services.figma_payload_service import build_figma_payload
 
-    return build_figma_payload(session, project_id)
+    try:
+        return build_figma_payload(session, project_id)
+    except DesignManifestNotFoundError:
+        # Payload needs a manifest; expected before analysis/generation.
+        return None
