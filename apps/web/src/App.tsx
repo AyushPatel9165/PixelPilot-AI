@@ -1,7 +1,8 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Route, Routes } from 'react-router-dom'
 import { AppShell } from './components/layout/AppShell'
 import { CreateProjectPage } from './pages/CreateProjectPage'
 import { DashboardPage } from './pages/DashboardPage'
+import { HomePage } from './pages/HomePage'
 import { NotFoundPage } from './pages/NotFoundPage'
 import { ProjectAnalysisPage } from './pages/ProjectAnalysisPage'
 import { ProjectCodeGenerationPage } from './pages/ProjectCodeGenerationPage'
@@ -20,8 +21,9 @@ export default function App() {
     <ThemeProvider>
       <BrowserRouter>
         <Routes>
+          {/* Marketing home sits outside the app shell (no sidebar). */}
+          <Route path="/" element={<HomePage />} />
           <Route element={<AppShell />}>
-            <Route index element={<Navigate to="/dashboard" replace />} />
             <Route path="dashboard" element={<DashboardPage />} />
             <Route path="projects/new" element={<CreateProjectPage />} />
             <Route path="projects/:projectId" element={<ProjectWorkspaceLayout />}>
