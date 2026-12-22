@@ -69,6 +69,21 @@ def _unavailable(reason: str) -> dict[str, Any]:
     return {"state": "unavailable", "reason": reason}
 
 
+def _coerce_weight(value: object) -> int | None:
+    """Accept numeric weights and the CSS keywords bold/normal."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return int(value)
+    text = str(value).strip().lower()
+    if text in ("bold", "normal"):
+        return 700 if text == "bold" else 400
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
 def _value(observation: Any) -> Any:
     """Unwrap an AnalysisResult observation into its plain value."""
     if not isinstance(observation, dict):
@@ -233,7 +248,13 @@ def build_manifest(project: Project, analysis: Any) -> DesignManifestSchema:
     typography = _value(result.get("typography")) or {}
     families = [str(f) for f in (_value(typography.get("font_families")) or []) if f]
     sizes = sorted({float(s) for s in (_value(typography.get("font_sizes_px")) or [])})
-    weights = sorted({int(w) for w in (_value(typography.get("font_weights")) or [])})
+    weights = sorted(
+        {
+            w
+            for raw_w in (_value(typography.get("font_weights")) or [])
+            if (w := _coerce_weight(raw_w)) is not None
+        }
+    )
     line_heights = sorted(
         {float(h) for h in (_value(typography.get("line_heights_px")) or [])}
     )

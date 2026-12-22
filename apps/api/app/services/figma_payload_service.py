@@ -23,6 +23,11 @@ from app.services.analysis_service import AnalysisService
 from app.services.design_manifest_service import get_latest_manifest
 
 MAX_SECTIONS = 12
+
+# One payload frame per breakpoint — mirrors the reference design's
+# Desktop / Tablet / Mobile variants (the Figma plugin renders each as a
+# vertical auto-layout, so content reflows at every width).
+RESPONSIVE_FRAMES = ((1440, "Desktop"), (768, "Tablet"), (390, "Mobile"))
 MAX_SWATCHES = 16
 
 
@@ -138,14 +143,23 @@ def build_figma_payload(session: Session, project_id: UUID) -> dict[str, Any]:
                         "body": content["bodies"].get(heading, ""),
                     }
                 )
-            frames.append(
-                {
-                    "name": str(node.get("name") or page.get("name") or "Frame"),
-                    "width": 1440,
-                    "background": background,
-                    "sections": sections,
-                }
+            base_name = str(
+                node.get("name") or page.get("name") or "Frame"
             )
+            for width, variant in RESPONSIVE_FRAMES:
+                name = (
+                    base_name
+                    if width == 1440
+                    else f"{base_name} · {variant}"
+                )
+                frames.append(
+                    {
+                        "name": name,
+                        "width": width,
+                        "background": background,
+                        "sections": sections,
+                    }
+                )
 
     # Buttons: analysis-observed labels first, component names as fallback.
     buttons = list(content["buttons"])

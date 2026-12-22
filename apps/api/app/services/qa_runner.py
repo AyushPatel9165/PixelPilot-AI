@@ -645,7 +645,9 @@ def _run_browser_checks(root: Path) -> list[dict[str, Any]]:
                 for token, value in rendered.items():
                     if not value:
                         fidelity_notes.append(f"--pp-color-{token} not rendered")
-                    elif token in declared and value.lower() != declared[token].lower():
+                    elif token in declared and _normalize_hex_color(
+                        value
+                    ) != _normalize_hex_color(declared[token]):
                         fidelity_notes.append(
                             f"--pp-color-{token}: declared {declared[token]} "
                             f"but rendered {value}"
@@ -703,6 +705,19 @@ def _run_browser_checks(root: Path) -> list[dict[str, Any]]:
             "Rendered design tokens match the manifest-projected CSS",
         ),
     ]
+
+
+def _normalize_hex_color(value: str) -> str:
+    """Lowercase + expand shorthand hex so minified #fff == source #ffffff.
+
+    The QA browser serves the *built* app (cssnano/lightningcss shorten
+    #ffffff → #fff) while the declared side reads src/index.css — the two
+    must compare as colors, not raw strings.
+    """
+    v = value.strip().lower()
+    if v.startswith("#") and len(v) in (4, 5):  # #rgb / #rgba
+        return "#" + "".join(ch * 2 for ch in v[1:])
+    return v
 
 
 def _declared_token_values(root: Path) -> dict[str, str]:

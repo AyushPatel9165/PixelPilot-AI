@@ -97,5 +97,15 @@ def test_payload_structure_after_pipeline(client: TestClient) -> None:
     assert frame["sections"], "frame must contain sections"
     assert all(s["name"] for s in frame["sections"])
 
+    # Responsive variants mirror the reference design breakpoints
+    # (Desktop / Tablet / Mobile), one payload frame per width.
+    widths = [f["width"] for f in frames]
+    assert set(widths) <= {1440, 768, 390}
+    assert 768 in widths and 390 in widths, widths
+    tablet = next(f for f in frames if f["width"] == 768)
+    mobile = next(f for f in frames if f["width"] == 390)
+    assert tablet["name"].endswith("· Tablet")
+    assert mobile["name"].endswith("· Mobile")
+
     # Buttons come from analysis controls or manifest components.
     assert payload["buttons"], "expected at least one button label"

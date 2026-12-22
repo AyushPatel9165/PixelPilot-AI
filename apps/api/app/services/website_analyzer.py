@@ -48,6 +48,15 @@ _LIMITS: dict[str, int] = {
 
 _METHOD_HTML = "html.parser"
 _METHOD_CSS = "css-parse"
+
+# External stylesheet fetch caps (the agent must work on real sites that
+# ship CSS in <link> files, not just inline <style> blocks).
+MAX_STYLESHEETS = 4
+MAX_STYLESHEET_BYTES = 256_000
+STYLESHEET_TIMEOUT_SECONDS = 4.0
+_STYLESHEET_TAG_RE = re.compile(r"<link\b[^>]*>", re.IGNORECASE)
+_STYLESHEET_HREF_RE = re.compile(r"""href\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
+_STYLESHEET_REL_RE = re.compile(r"""rel\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
 _METHOD_HTTP = "httpx"
 
 _COLOR_DECL_RE = re.compile(
@@ -382,7 +391,13 @@ def _extract_typography(css: str) -> dict[str, Any]:
     sizes = sorted({float(size) for size in _FONT_SIZE_RE.findall(css)})
     weights: list[int] = []
     for raw in _FONT_WEIGHT_RE.findall(css):
-        weight = {"bold": 700, "normal": 400}.get(raw.lower(), int(raw))
+        # NOTE: never put int(raw) inside .get()'s default — it is
+        # evaluated eagerly and crashes on the keywords bold/normal.
+        lowered = raw.lower()
+        if lowered in ("bold", "normal"):
+            weight = 700 if lowered == "bold" else 400
+        else:
+            weight = int(raw)
         if weight not in weights:
             weights.append(weight)
     line_heights = sorted({float(value) for value in _LINE_HEIGHT_RE.findall(css)})
@@ -402,6 +417,8 @@ def build_analysis_payload(
     html: str,
     inspected_at: str | None = None,
     source_method: str = _METHOD_HTTP,
+    external_css: str = "",
+    external_css_error: str | None = None,
 ) -> dict[str, Any]:
     """Parse an HTML document into an ``AnalysisResult``-shaped payload."""
     parser = WebsiteParser()
@@ -411,6 +428,8 @@ def build_analysis_payload(
 
     inspected = inspected_at or datetime.now(timezone.utc).isoformat()
     css = _extract_css_blocks(html) + " " + _extract_inline_styles(html)
+    if external_css:
+        css = css + " " + external_css
     colors = _extract_colors(css)
     typography = _extract_typography(css)
 
@@ -447,6 +466,14 @@ def build_analysis_payload(
     )
 
     warnings: list[dict[str, Any]] = []
+    if external_css_error:
+        warnings.append(
+            {
+                "code": "external_css_unavailable",
+                "message": external_css_error,
+                "provenance": "observed",
+            }
+        )
     if not parser.metadata["title"]:
         warnings.append(
             {
@@ -566,6 +593,69 @@ def build_analysis_payload(
     }
 
 
+def stylesheet_hrefs(html: str) -> list[str]:
+    """Collect hrefs of <link rel="stylesheet"> tags, in document order."""
+    hrefs: list[str] = []
+    for tag in _STYLESHEET_TAG_RE.findall(html):
+        rel = _STYLESHEET_REL_RE.search(tag)
+        if not rel or "stylesheet" not in rel.group(1).lower().split():
+            continue
+        href = _STYLESHEET_HREF_RE.search(tag)
+        if href:
+            hrefs.append(href.group(1).strip())
+    return hrefs
+
+
+async def _fetch_external_css(
+    client: httpx.AsyncClient, html: str, base_url: str
+) -> tuple[str, int, int]:
+    """Fetch linked stylesheets safely (SSRF-checked, capped, best-effort).
+
+    Returns ``(css_text, links_found, sheets_fetched)``. Individual
+    failures are swallowed — the analysis stays honest via the counts.
+    """
+    targets: list[str] = []
+    seen: set[str] = set()
+    found = 0
+    for href in stylesheet_hrefs(html):
+        if not href or href.startswith(("data:", "javascript:", "#")):
+            continue
+        try:
+            resolved = str(httpx.URL(base_url).join(href))
+        except Exception:  # noqa: BLE001 - unresolvable href
+            continue
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        found += 1
+        if len(targets) >= MAX_STYLESHEETS:
+            continue
+        if not resolved.startswith(("http://", "https://")):
+            continue
+        if not is_safe_url(resolved):
+            continue
+        targets.append(resolved)
+
+    parts: list[str] = []
+    fetched = 0
+    for target in targets:
+        try:
+            response = await client.get(
+                target, timeout=STYLESHEET_TIMEOUT_SECONDS
+            )
+        except Exception:  # noqa: BLE001 - network failure → skip sheet
+            continue
+        if response.status_code != 200:
+            continue
+        parts.append(
+            response.content[:MAX_STYLESHEET_BYTES].decode(
+                "utf-8", errors="replace"
+            )
+        )
+        fetched += 1
+    return " \n ".join(parts), found, fetched
+
+
 class WebsiteAnalyzer:
     """Fetches a URL safely and returns a validated analysis payload."""
 
@@ -601,9 +691,20 @@ class WebsiteAnalyzer:
             body = response.content[:MAX_RESPONSE_BYTES].decode(
                 "utf-8", errors="replace"
             )
+            external_css, links_found, sheets_fetched = (
+                await _fetch_external_css(client, body, str(response.url))
+            )
+            css_error = (
+                f"{links_found} stylesheet link(s) found but none could "
+                "be fetched."
+                if links_found and not sheets_fetched
+                else None
+            )
             return build_analysis_payload(
                 requested_url=url,
                 final_url=str(response.url),
                 status_code=response.status_code,
                 html=body,
+                external_css=external_css,
+                external_css_error=css_error,
             )

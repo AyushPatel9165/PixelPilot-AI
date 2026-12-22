@@ -20,7 +20,11 @@ from app.models.project import Project
 from app.models.qa import QARun
 from app.services.figma_payload_service import build_figma_payload
 
-_HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+# CSS accepts #rgb, #rgba, #rrggbb and #rrggbbaa (alpha) — real
+# sites (stripe) ship 8-digit hex, which is a valid color.
+_HEX_RE = re.compile(
+    r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+)
 _REALISTIC_FRAME_WIDTHS = {1440, 768, 390}
 
 
@@ -117,7 +121,8 @@ def build_design_validation(session: Session, project_id: UUID) -> dict:
     else:
         checks.append(_entry(
             "color_tokens", "Color tokens valid", "passed",
-            f"{len(color_entries)} colors, all valid6-digit hex.",
+            f"{len(color_entries)} colors, all valid CSS hex "
+            "(#rgb / #rrggbb / #rrggbbaa).",
         ))
 
     # ──4. Typography ──
@@ -128,14 +133,27 @@ def build_design_validation(session: Session, project_id: UUID) -> dict:
             "No typography entries in the manifest.",
         ))
     else:
-        families = sorted({
-            str(t.get("family") or t.get("font_family") or "—")
-            for t in typography if isinstance(t, dict)
-        })
+        found: set[str] = set()
+        for entry in typography:
+            if not isinstance(entry, dict):
+                continue
+            nested = entry.get("typography")
+            family = (
+                (nested or {}).get("font_family")
+                if isinstance(nested, dict)
+                else None
+            ) or entry.get("family") or entry.get("font_family")
+            if family:
+                found.add(str(family))
+        families = sorted(found)
+        detail = (
+            f"{len(typography)} styles across {len(families)} "
+            f"famil(ies): {', '.join(families[:3])}."
+            if families
+            else f"{len(typography)} styles (family names not declared)."
+        )
         checks.append(_entry(
-            "typography", "Typography extracted", "passed",
-            f"{len(typography)} styles across {len(families)} famil(ies): "
-            f"{', '.join(families[:3])}.",
+            "typography", "Typography extracted", "passed", detail,
         ))
 
     # ──5. Spacing / radius disclosure (static analysis limits) ──

@@ -88,3 +88,81 @@ def test_is_safe_url_blocks_private_targets():
     assert is_safe_url("http://192.168.1.1/") is False
     assert is_safe_url("file:///etc/passwd") is False
     assert is_safe_url("ftp://example.com") is False
+
+
+def test_stylesheet_hrefs_lists_stylesheet_links_in_order():
+    from app.services.website_analyzer import stylesheet_hrefs
+
+    html = (
+        "<html><head>"
+        '<link rel="icon" href="/favicon.ico">'
+        '<link rel="stylesheet" href="https://cdn.test/a.css">'
+        '<link href="/b.css" rel="stylesheet">'
+        '<link rel="preload stylesheet" href="/c.css">'
+        '<link rel="stylesheet" href="/a.css">'
+        "</head></html>"
+    )
+    assert stylesheet_hrefs(html) == [
+        "https://cdn.test/a.css",
+        "/b.css",
+        "/c.css",
+        "/a.css",
+    ]
+
+
+def test_external_css_contributes_colors_and_typography():
+    html = (
+        "<html><head><title>Ext</title></head>"
+        "<body><p>hi</p></body></html>"
+    )
+    payload = build_analysis_payload(
+        requested_url="https://example.test",
+        final_url="https://example.test",
+        status_code=200,
+        html=html,
+        inspected_at="2026-01-01T00:00:00+00:00",
+        external_css='body { color: #336699; font-family: "Roboto"; }',
+    )
+    payload["schema_version"] = 1
+    payload["mode"] = "fixture"
+    result = AnalysisResult.model_validate(payload)
+    color_values = [c.value.value for c in result.colors.value]
+    assert "#336699" in color_values
+    assert "Roboto" in result.typography.value.font_families.value
+
+
+def test_external_css_error_surfaces_as_warning():
+    html = "<html><head><title>W</title></head><body></body></html>"
+    payload = build_analysis_payload(
+        requested_url="https://example.test",
+        final_url="https://example.test",
+        status_code=200,
+        html=html,
+        inspected_at="2026-01-01T00:00:00+00:00",
+        external_css_error="2 stylesheet link(s) found but none could be fetched.",
+    )
+    codes = [w["code"] for w in payload["warnings"]]
+    assert "external_css_unavailable" in codes
+
+
+def test_font_weight_keywords_do_not_crash_extraction():
+    """CSS keywords bold/normal must map to numeric weights (no int() crash)."""
+    payload = build_analysis_payload(
+        requested_url="https://example.test",
+        final_url="https://example.test",
+        status_code=200,
+        html=(
+            "<html><head><title>K</title><style>"
+            "h1 { font-weight: bold; }"
+            "p { font-weight: normal; }"
+            "a { font-weight:700; }"
+            "</style></head><body></body></html>"
+        ),
+        inspected_at="2026-01-01T00:00:00+00:00",
+    )
+    payload["schema_version"] = 1
+    payload["mode"] = "fixture"
+    result = AnalysisResult.model_validate(payload)
+    weights = result.typography.value.font_weights.value
+    assert 700 in weights
+    assert 400 in weights

@@ -158,3 +158,13 @@ def test_qa_latest_null_before_any_run(client: TestClient):
     response = client.get(f"/api/v1/projects/{project_id}/qa")
     assert response.status_code == 200, response.text
     assert response.json() is None
+
+
+def test_normalize_hex_color_expands_shorthand():
+    """Built CSS minifies #ffffff → #fff; the comparison must not fail."""
+    from app.services.qa_runner import _normalize_hex_color
+
+    assert _normalize_hex_color("#FFF") == "#ffffff"
+    assert _normalize_hex_color(" #AbCdEf ") == "#abcdef"
+    assert _normalize_hex_color("#fff") == _normalize_hex_color("#ffffff")
+    assert _normalize_hex_color("rgb(1, 2, 3)") == "rgb(1, 2, 3)"
