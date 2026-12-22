@@ -11,6 +11,7 @@ import { GenerationControls } from '../components/figma/GenerationControls'
 import { GenerationOutput } from '../components/figma/GenerationOutput'
 import { GenerationWorkflow } from '../components/figma/GenerationWorkflow'
 import { ValidationSummary } from '../components/figma/ValidationSummary'
+import { FigmaPayloadPanels } from '../components/figma/FigmaPayloadPanels'
 import { ProjectSummaryCard } from '../components/analysis/ProjectSummaryCard'
 import { CheckCircle2, Copy, Link2, Plug, RefreshCw, Unplug } from 'lucide-react'
 import {
@@ -271,7 +272,7 @@ export function ProjectFigmaPage() {
       durationMs: null,
     })
     setControlError('')
-    setControlFeedback('Simulated generation started. No Figma file is being created.')
+    setControlFeedback('Workflow preview started. Build the real file with the PixelPilot Import plugin — steps are on this page.')
   }
 
   function cancelGeneration() {
@@ -330,13 +331,13 @@ export function ProjectFigmaPage() {
     <div className="space-y-5">
       <header>
         <p className="text-xs font-semibold tracking-[0.12em] text-primary">
-          PROJECT WORKFLOW / FIGMA GENERATION
+          GENERATION PIPELINE
         </p>
         <h1 className="mt-2 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
           Figma Generation Workspace
         </h1>
         <p className="mt-2 max-w-3xl text-sm leading-6 text-muted">
-          Configure and preview a generation flow for {project.name}. API connection and file verification are live when FIGMA_API_TOKEN is configured; the generation workflow itself remains simulated.
+          Inspect editable design output and responsive frames.
         </p>
       </header>
 
@@ -561,6 +562,8 @@ export function ProjectFigmaPage() {
           FULL STEPS: figma-plugin/README.md · The workflow below is a UI preview of that plugin flow.
         </p>
       </section>
+
+      <FigmaPayloadPanels projectId={project.id} figmaFileUrl={project.figmaFileUrl} />
 
       <section aria-labelledby="generation-overview-heading" className="space-y-3">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">

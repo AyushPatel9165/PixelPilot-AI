@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, LoaderCircle, ShieldCheck, Sparkles } from 'luci
 import { Link, useNavigate } from 'react-router-dom'
 import { ApiError, toApiError } from '../api/client'
 import { createProject as createProjectApi } from '../api/projects'
+import { startPipeline } from '../api/pipeline'
 import { DesignPreferencesFields } from '../components/project/DesignPreferencesFields'
 import { ProjectDetailsFields } from '../components/project/ProjectDetailsFields'
 import { ScreenshotUpload } from '../components/project/ScreenshotUpload'
@@ -93,7 +94,17 @@ export function CreateProjectPage() {
         design_fidelity: values.designFidelity,
       }
       const project = await createProjectApi(request)
-      navigate(`/projects/${encodeURIComponent(project.id)}/analysis`, {
+      // Reference design: the create screen launches a new generation —
+      // start the one-click pipeline and land on the overview to watch it.
+      try {
+        await startPipeline(project.id, {
+          mode: request.website_url ? 'restricted_live' : 'fixture',
+        })
+      } catch {
+        // Pipeline start is best-effort here; the overview still offers
+        // the "Run full pipeline" button when a start fails.
+      }
+      navigate(`/projects/${encodeURIComponent(project.id)}`, {
         state: { type: 'project-created', projectName: project.name },
       })
     } catch (error) {
@@ -126,14 +137,13 @@ export function CreateProjectPage() {
           Back to dashboard
         </Link>
         <p className="mt-5 text-xs font-semibold tracking-[0.14em] text-primary">
-          PROJECT WORKFLOW / SETUP
+          WORKSPACE
         </p>
         <h1 className="mt-2 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
           Create a new project
         </h1>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-          Add a website or screenshots and set the design direction. This local prototype
-          does not analyze your reference yet.
+          Configure a reference and launch a new generation.
         </p>
       </header>
 
@@ -241,11 +251,11 @@ export function CreateProjectPage() {
               {isSubmitting ? (
                 <>
                   <LoaderCircle aria-hidden="true" size={17} className="animate-spin" />
-                  Saving to database...
+                  Launching generation...
                 </>
               ) : (
                 <>
-                  Create project
+                  Start generation
                   <ArrowRight aria-hidden="true" size={17} />
                 </>
               )}
@@ -296,11 +306,11 @@ export function CreateProjectPage() {
               </li>
               <li className="flex gap-2">
                 <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface text-[11px] font-semibold text-primary">2</span>
-                Open the analysis workflow placeholder.
+                Launch the full pipeline — analysis, design, code, and QA run as one job.
               </li>
             </ol>
             <p className="mt-3 border-t border-border/70 pt-3 text-xs leading-5 text-muted">
-              Website analysis has not started; this phase saves project setup details locally.
+              This step only saves the project setup — analysis runs on the next screen with SSRF-guarded fetches.
             </p>
           </section>
         </aside>

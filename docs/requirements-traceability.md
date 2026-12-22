@@ -286,12 +286,12 @@ TXT text exports exist beside all 40 screen PDFs and the component-library PDF. 
 ## F2. Corrected 10-screen implementation status
 
 Evidence is from [App.tsx](../apps/web/src/App.tsx). Updated after the
-phased implementation (commits `e4142d0` → `682614a`); 166 backend tests
+phased implementation (commits `e4142d0` → `88cdb9a`); 185 backend tests
 pass.
 
 | Screen | Route | Source evidence | Correct status |
 |---|---|---|---|
-| Dashboard | `/dashboard` | [DashboardPage.tsx](../apps/web/src/pages/DashboardPage.tsx) | Working project data; generation/activity metrics are missing |
+| Dashboard | `/dashboard` | [DashboardPage.tsx](../apps/web/src/pages/DashboardPage.tsx) | **Working**: mission-control hero, the four reference metrics (total projects, completed generations, active agent tasks, QA success rate), 30-day generation-overview chart, and a real agent-activity feed — all from `GET /api/v1/stats/dashboard` |
 | Create New Project | `/projects/new` | [CreateProjectPage.tsx](../apps/web/src/pages/CreateProjectPage.tsx) | Working project persistence; visual source-control and binary-upload requirements remain unconfirmed |
 | Website Analysis | `/projects/:projectId/analysis` | [ProjectAnalysisPage.tsx](../apps/web/src/pages/ProjectAnalysisPage.tsx) | **Working**: fixture + SSRF-guarded live URL analysis, background runner, progress/cancel/retry UI |
 | Design System | `/projects/:projectId/design-system` | [ProjectDesignSystemPage.tsx](../apps/web/src/pages/ProjectDesignSystemPage.tsx) | **Working**: versioned manifests generated from real analysis (provenance: observed/inferred/unavailable) |
@@ -516,3 +516,60 @@ Coverage summary: 40 of 40 screen variants individually represented; 0 missing v
 - **Unresolved limitations**: Missing Mobile/Tablet Light variants, component-library clipping of unknown cause, unreliable TXT text layer, unverifiable interactions, no actual Figma file for read-only verification, no PRD/acceptance criteria.
 - **Scope observed**: Only docs/requirements-traceability.md was modified in this pass. No code changes, no implementation work, no Figma changes were made. No new functionality is approved by this document.
 - **Next step**: Await explicit user approval before any implementation work based on this audit.
+
+
+## U. Full requirements audit (2026-12-22)
+
+A requirement-by-requirement verification pass over every claim in this
+document plus the three disclosed gaps (one-click pipeline, real Figma
+generation, Playwright browser QA). Evidence: live API probes, Playwright
+UI walkthroughs (26/26 assertions, zero console errors), the 41-PDF visual
+comparison at 1440/768/390, `pytest` **185/185**, web typecheck + lint +
+build, GitHub Actions green.
+
+### API-level screen verification (all PASS)
+
+| # | Screen | Verified behavior |
+|---|---|---|
+| 1 | Dashboard | `GET /stats/dashboard` returns real counts, 30-day daily buckets, week count, and a merged 5-event activity feed across analyses/generations/QA/pipelines |
+| 2 | Create | `POST /projects` 201 with strict enums (devices/theme/fidelity); form → create → **Start generation** launches the one-click pipeline |
+| 3 | Website Analysis | fixture analysis 202 → completed with sections; cancel/retry wired with honest 409s on finished runs |
+| 4 | Design System | manifest generate → versioned output (v3) with provenance states |
+| 5 | Figma Generation | connection + live file verify; `GET .../figma/payload` serves tokens/frames/sections/buttons; plugin builds editable nodes |
+| 6 | Code Generation | run → completed, 16 files on disk |
+| 7 | Validation & QA | 13/13 checks (9 executable + 4 real Chromium checks), bounded auto-fix |
+| 8 | Live Preview | QA build → `dist/index.html` → preview 200; UI now probes status directly (HTML body no longer misread as an error) |
+| 9 | Agent Activity | `GET .../activity` returns aggregated real events (17 on the audited project) |
+| 10 | Export & Delivery | `source.zip` is a valid archive (16 entries), `archive.json` parses with 7 top-level keys |
+
+### Design-conformance corrections in this pass
+
+- Sidebar restructured to the reference layout: WORKSPACE / GENERATION
+  PIPELINE / OPERATIONS sections, health-backed "Agent online" badge,
+  honest workspace block (no fictional persona).
+- Dashboard rebuilt to the reference: MISSION CONTROL hero + plane
+  illustration, the four reference metric cards, Generation overview
+  chart (real daily series), Agent activity panel fed by real events
+  (replacing the false "Activity history is unavailable" copy).
+- Every stage screen now uses the reference eyebrow (GENERATION
+  PIPELINE / OPERATIONS / WORKSPACE) and the reference subtitle copied
+  from the PDF text layer (minor honesty adjustments: "sample app" →
+  "generated app"; "demo deliverables" → "deliverables").
+- Create screen follows "Configure a reference and launch a new
+  generation": the submit button is **Start generation** and it launches
+  the pipeline, landing on the overview to watch stages.
+- Figma screen gained "Pages & frames" and "Editable output" panels
+  driven by the real payload endpoint, plus an **Open Figma** link; all
+  "simulated generation" copy replaced with the plugin flow.
+- False/stale copy removed dashboard-wide (create-page prototype claims,
+  workflow-activity placeholder, Figma "unavailable" states).
+
+### Known, documented deviations from the static mocks
+
+- The Code Generation mock shows a Next.js/PostgreSQL stack; the
+  approved, implemented stack is Vite + React + TypeScript + Tailwind
+  (repository foundation). The mock's stack rows are illustrative.
+- Mock personas and projects (Alex Morgan, Orbit Commerce) are replaced
+  with real workspace data — no fictional users are displayed.
+- Mock progress percentages (18%/54%/72%/92%) are replaced by real
+  per-stage status from pipeline runs and analysis progress.

@@ -100,16 +100,14 @@ export function ProjectCodeGenerationPage() {
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <p className="text-xs font-semibold tracking-[0.12em] text-primary">
-            PROJECT WORKFLOW / CODE GENERATION
+            GENERATION PIPELINE
           </p>
           <h1 className="mt-2 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
             Code Generation
           </h1>
           <p className="mt-2 max-w-3xl text-sm leading-6 text-muted">
-            Project the design manifest into a runnable Vite + React + TypeScript +
-            Tailwind application with tokens, components and pages — tracked as
-            versioned generation runs.
-          </p>
+          Review generated application files and build status.
+        </p>
         </div>
         <button
           type="button"

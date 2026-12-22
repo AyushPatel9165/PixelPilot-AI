@@ -29,7 +29,7 @@ function formatDuration(durationMs: number | null) {
 
 function getNextStep(status: GenerationStatus) {
   if (status === 'completed') {
-    return 'Demo complete. Actual Figma generation is unavailable in this phase.'
+    return 'Preview complete. Build the real file with the PixelPilot Import plugin (steps on the Figma page).'
   }
   if (status === 'failed') {
     return 'The preview stopped at a failure step. Retry or reset, or run the real import via the Figma plugin.'
@@ -99,7 +99,7 @@ export function GenerationOutput({
           <div className="min-w-0">
             <h3 className="text-xs font-semibold text-foreground">Figma file URL</h3>
             <p className="mt-1 break-words text-xs leading-5 text-muted">
-              Unavailable · no Figma file has been generated.
+              Not tracked here — the PixelPilot Import plugin builds the file directly in Figma.
             </p>
           </div>
         </div>

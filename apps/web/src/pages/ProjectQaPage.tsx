@@ -206,16 +206,14 @@ export function ProjectQaPage() {
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <p className="text-xs font-semibold tracking-[0.12em] text-primary">
-            PROJECT WORKFLOW / VALIDATION &amp; QA
+            GENERATION PIPELINE
           </p>
           <h1 className="mt-2 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
             Validation &amp; QA
           </h1>
           <p className="mt-2 max-w-3xl text-sm leading-6 text-muted">
-            Type checks, builds, token wiring, routes, secrets and browser
-            readiness — with a bounded auto-fix cycle (max 2 attempts, every
-            attempt logged) and honest skip reasons, never fake passes.
-          </p>
+          Review checks, compare layouts, and resolve failures.
+        </p>
         </div>
         <button
           type="button"

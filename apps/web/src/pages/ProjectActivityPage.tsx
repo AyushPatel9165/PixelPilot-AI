@@ -120,16 +120,14 @@ export function ProjectActivityPage() {
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <p className="text-xs font-semibold tracking-[0.12em] text-primary">
-            PROJECT WORKFLOW / AGENT ACTIVITY
+            OPERATIONS
           </p>
           <h1 className="mt-2 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
             Agent Activity
           </h1>
           <p className="mt-2 max-w-3xl text-sm leading-6 text-muted">
-            A newest-first timeline of everything the agent did on this
-            project — derived from the real persisted records of every stage,
-            not a demo log.
-          </p>
+          Follow agent execution, retries, and project events.
+        </p>
         </div>
         <button
           type="button"

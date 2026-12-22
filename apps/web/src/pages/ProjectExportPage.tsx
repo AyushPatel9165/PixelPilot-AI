@@ -51,15 +51,13 @@ export function ProjectExportPage() {
     <div className="space-y-6">
       <header className="min-w-0">
         <p className="text-xs font-semibold tracking-[0.12em] text-primary">
-          PROJECT WORKFLOW / EXPORT &amp; DELIVERY
+          OPERATIONS
         </p>
         <h1 className="mt-2 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
           Export &amp; Delivery
         </h1>
         <p className="mt-2 max-w-3xl text-sm leading-6 text-muted">
-          Download everything this project produced — the generated source as a
-          ZIP and the complete JSON archive of analyses, manifests, generation
-          runs and QA reports — then push the source to GitHub.
+          Review and download the available deliverables.
         </p>
       </header>
 

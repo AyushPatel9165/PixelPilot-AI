@@ -9,7 +9,6 @@ import {
   Expand,
 } from 'lucide-react'
 import { Link, useOutletContext } from 'react-router-dom'
-import { apiRequest, ApiError, toApiError } from '../api/client'
 import type { ProjectWorkspace } from '../types/project'
 
 type ViewportId = 'desktop' | 'tablet' | 'mobile' | 'fill'
@@ -29,19 +28,33 @@ export function ProjectPreviewPage() {
   const [reloadKey, setReloadKey] = useState(0)
 
   const checkPreview = useCallback(async () => {
+    // The preview endpoint returns HTML on success — a JSON body parse
+    // would always fail, so probe the status code directly.
     try {
-      await apiRequest<string>(
+      const response = await fetch(
         `/api/v1/projects/${encodeURIComponent(project.id)}/preview/`,
       )
-      setReady(true)
-      setError(null)
-    } catch (caught) {
-      if (caught instanceof ApiError && caught.status === 409) {
+      if (response.ok) {
+        setReady(true)
+        setError(null)
+        return
+      }
+      if (response.status === 409) {
         setReady(false)
         setError(null)
-      } else {
-        setError(toApiError(caught).message)
+        return
       }
+      const payload = (await response.json().catch(() => undefined)) as
+        | { detail?: string }
+        | undefined
+      setError(
+        payload?.detail ??
+          `Preview check failed (HTTP ${response.status}). Retry, or run Validation & QA first.`,
+      )
+    } catch {
+      setError(
+        'Could not reach the PixelPilot API. Check that the backend is running, then retry.',
+      )
     }
   }, [project.id])
 
@@ -57,16 +70,14 @@ export function ProjectPreviewPage() {
       <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <p className="text-xs font-semibold tracking-[0.12em] text-primary">
-            PROJECT WORKFLOW / LIVE PREVIEW
+            GENERATION PIPELINE
           </p>
           <h1 className="mt-2 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
             Live Preview
           </h1>
           <p className="mt-2 max-w-3xl text-sm leading-6 text-muted">
-            Run the generated application in the browser and inspect it at the
-            responsive breakpoints from the design reference: 1440, 768 and
-            390 pixels.
-          </p>
+          Test the generated app at different breakpoints.
+        </p>
         </div>
         <div className="flex shrink-0 gap-2">
           <button

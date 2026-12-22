@@ -106,3 +106,53 @@ def test_stats_after_pipeline_and_regenerate(
     assert body["qa_checks_failed"] == 2
     # 1 of 2 runs fully green → 50%
     assert body["qa_pass_rate"] == 50.0
+
+
+def test_stats_daily_buckets_and_recent_events(client: TestClient):
+    """Dashboard extras: 30-day buckets, week count, aggregated event feed."""
+    project_id = _create_project(client)
+
+    body = client.get("/api/v1/stats/dashboard").json()
+
+    # 30-day zero-filled calendar buckets ending today (UTC).
+    buckets = body["projects_created_daily"]
+    assert len(buckets) == 30
+    assert buckets[-1]["count"] >= 1  # the project created today
+    assert all(bucket["count"] >= 0 for bucket in buckets)
+    assert body["projects_created_last7_days"] >= 1
+
+    gen_buckets = body["generations_completed_daily"]
+    assert len(gen_buckets) == 30
+
+    # No workflow activity yet → empty feed, no fabricated events.
+    assert body["recent_events"] == []
+
+    # Run an analysis so at least one real event exists.
+    submitted = client.post(
+        f"/api/v1/projects/{project_id}/analyses",
+        json={"mode": "fixture", "fixture_id": "landing-v1"},
+    )
+    assert submitted.status_code == 202, submitted.text
+    import time
+
+    deadline = time.time() + 6.0
+    while time.time() < deadline:
+        current = client.get(
+            f"/api/v1/projects/{project_id}/analyses/{submitted.json()['id']}"
+        )
+        if current.json()["status"] in ("completed", "failed", "cancelled"):
+            break
+        time.sleep(0.05)
+    assert current.json()["status"] == "completed", current.text
+
+    body = client.get("/api/v1/stats/dashboard").json()
+    events = body["recent_events"]
+    assert 1 <= len(events) <= 5
+    event = events[0]
+    assert event["project_id"] == project_id
+    assert event["project_name"]  # real project name, not a placeholder
+    assert event["stage"] == "analysis"
+    assert event["status"] == "completed"
+    assert event["at"]
+    # Newest first.
+    assert events == sorted(events, key=lambda e: e["at"], reverse=True)

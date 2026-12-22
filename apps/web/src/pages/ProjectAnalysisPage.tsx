@@ -177,15 +177,13 @@ export function ProjectAnalysisPage() {
 
       <header>
         <p className="text-xs font-semibold tracking-[0.12em] text-primary">
-          PROJECT WORKFLOW / WEBSITE ANALYSIS
+          GENERATION PIPELINE
         </p>
         <h1 className="mt-2 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
           Website Analysis
         </h1>
         <p className="mt-2 max-w-3xl text-sm leading-6 text-muted">
-          Fetch the reference source, extract its structure, palette, typography and
-          components, and persist the result for the design-system and code-generation
-          stages.
+          Inspect structure, components, and responsive behavior.
         </p>
       </header>
 
