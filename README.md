@@ -148,6 +148,9 @@ development plugin in [`figma-plugin/`](figma-plugin/):
 
 Full walkthrough: [`figma-plugin/README.md`](figma-plugin/README.md).
 The plugin only reaches `http://localhost:8000` and carries no token.
+- **Auto bridge:** tick *Auto-render new projects* in the plugin — it polls
+  `GET /api/v1/figma/bridge/feed` every5s and renders new payloads with zero
+  clicks (last key stored in file plugin data; manual imports count too).
 
 To enable live Figma verification, create `apps/api/.env` (or a `.env` next
 to `docker-compose.yml`) with:

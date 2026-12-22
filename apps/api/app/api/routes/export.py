@@ -298,6 +298,14 @@ ships a Figma plugin that renders the payload locally inside your file.
 4. The plugin creates one editable frame per payload frame at its real
    width —1440 /768 /390 — with sections, tokens, typography and buttons.
 
+## Auto bridge (zero clicks per project)
+
+Tick **"Auto-render new projects (bridge)"** in the plugin once. It then
+polls `GET /api/v1/figma/bridge/feed` every5s and renders any newer
+payload by itself — keep the plugin open and every completed project
+lands in Figma automatically. The last rendered key is stored in the
+file's plugin data, so nothing is ever rendered twice.
+
 ## Reference
 
 - Project: {project.name}

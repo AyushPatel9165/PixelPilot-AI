@@ -1,5 +1,7 @@
 """Figma connection schemas (Screen 5 — connection & verification)."""
 
+from uuid import UUID
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -38,3 +40,19 @@ class FigmaPayloadRead(BaseModel):
     buttons: list[str] = Field(default_factory=list)
     frames: list[dict] = Field(default_factory=list)
     manifest_version: int
+
+
+class FigmaBridgeFeedRead(BaseModel):
+    """Auto-render feed for the Figma plugin bridge.
+
+    Stateless: the plugin sends the last key it rendered (`since`) and
+    the feed replies with the newest manifest-backed payload.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    has_update: bool
+    key: str | None = Field(default=None, max_length=128)
+    project_id: UUID | None = None
+    project_name: str | None = Field(default=None, max_length=255)
+    payload: FigmaPayloadRead | None = None

@@ -40,6 +40,26 @@ manifest frame containing:
 Everything lands as native, editable Figma nodes — select any text or
 rectangle and edit it like a hand-made design.
 
+## Auto bridge — zero clicks per project
+
+Tick **Auto-render new projects (bridge)** in the plugin panel (keep the
+plugin open). The plugin then polls the stateless feed every5 seconds:
+
+```
+GET /api/v1/figma/bridge/feed?since=<last-rendered-key>
+```
+
+- The feed returns the newest manifest-backed payload with a
+  `key` (`project_id:manifest_version`).
+- When the key differs from the last render (stored in the file's root
+  plugin data), the plugin builds the frames and stores the new key —
+  so nothing is ever rendered twice, even across plugin restarts.
+- Manual **Fetch & build frames** imports record the key too, so Auto
+  will not repeat a project you already imported by hand.
+
+Workflow: install once → tick Auto → use PixelPilot normally; every
+completed project appears in Figma on its own.
+
 ## Security notes
 
 - The plugin manifest allows network access **only** to

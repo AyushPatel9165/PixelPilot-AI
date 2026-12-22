@@ -233,3 +233,30 @@ def test_project_survives_application_restart(tmp_path) -> None:
         persisted = second_client.get(f"/api/v1/projects/{project_id}")
         assert persisted.status_code == 200
         assert persisted.json()["name"] == "Northstar Finance"
+
+
+def test_delete_project_removes_generated_files(client: TestClient) -> None:
+    """Deleting a project must remove its generated build + screenshots.
+
+    Regression: data/generated grew to17 GB because deleted projects
+    left their ~90 MB build directories behind (disk-exhaustion incident).
+    """
+    from pathlib import Path
+
+    created = client.post("/api/v1/projects", json=valid_project_payload())
+    assert created.status_code == 201
+    project_id = created.json()["id"]
+
+    base = Path(__file__).resolve().parents[1] / "data"
+    generated = base / "generated" / project_id
+    screenshots = base / "screenshots" / project_id
+    generated.mkdir(parents=True, exist_ok=True)
+    (generated / "index.html").write_text("<html></html>", encoding="utf-8")
+    screenshots.mkdir(parents=True, exist_ok=True)
+    (screenshots / "ref.png").write_bytes(b"\x89PNG\r\n")
+
+    deleted = client.delete(f"/api/v1/projects/{project_id}")
+    assert deleted.status_code == 204
+    assert not generated.exists(), "generated build dir must be removed"
+    assert not screenshots.exists(), "screenshot dir must be removed"
+    assert client.get(f"/api/v1/projects/{project_id}").status_code == 404

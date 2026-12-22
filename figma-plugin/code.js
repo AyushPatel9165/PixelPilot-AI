@@ -29,6 +29,15 @@ const UI_HTML = `
     style="width: 100%; padding: 9px; border: 0; border-radius: 6px; background: #2563eb; color: #fff; font-size: 13px; font-weight: 600; cursor: pointer;">
     Fetch &amp; build frames
   </button>
+  <div style="display: flex; align-items: center; gap: 6px; margin-top: 10px;">
+    <input id="auto" type="checkbox" style="accent-color: #2563eb;" />
+    <label for="auto" style="font-size: 11px; color: #94a3b8; cursor: pointer;">
+      Auto-render new projects (bridge)
+    </label>
+  </div>
+  <div id="autostatus" style="margin-top: 6px; font-size: 11px; color: #64748b;">
+    Auto: off
+  </div>
   <div id="err" style="display: none; margin-top: 8px; font-size: 11px; color: #f87171; white-space: pre-wrap;"></div>
   <script>
     document.getElementById("go").onclick = function () {
@@ -39,10 +48,20 @@ const UI_HTML = `
       if (!pid) { err.textContent = "Project ID is required."; err.style.display = "block"; return; }
       parent.postMessage({ pluginMessage: { type: "import", url: base.replace(/\\/$/, "") + "/api/v1/projects/" + encodeURIComponent(pid) + "/figma/payload" } }, "*");
     };
+    document.getElementById("auto").onchange = function () {
+      var base = document.getElementById("base").value.trim() || "${DEFAULT_BASE}";
+      parent.postMessage({ pluginMessage: { type: "auto", enabled: this.checked, base: base } }, "*");
+    };
+    window.onmessage = function (event) {
+      var msg = event.data && event.data.pluginMessage;
+      if (msg && msg.type === "auto-status") {
+        document.getElementById("autostatus").textContent = msg.text;
+      }
+    };
   </script>
 </div>`;
 
-figma.showUI(UI_HTML, { width: 340, height: 230 });
+figma.showUI(UI_HTML, { width: 340, height: 285 });
 
 function hexToRgb(hex) {
   let h = String(hex || "").replace("#", "").trim();
@@ -263,8 +282,72 @@ async function buildDesign(payload) {
   return created.length;
 }
 
+// ── Auto bridge: poll the local API for new payloads and render them
+// without any clicks. The last rendered key lives in root plugin data,
+// so Auto survives plugin restarts and never re-renders the same build.
+const BRIDGE_KEY = "pixelpilot_bridge_key";
+let autoTimer = null;
+
+function autoStatus(text) {
+  figma.ui.postMessage({ type: "auto-status", text: text });
+}
+
+async function autoPoll(base) {
+  try {
+    const last = figma.root.getPluginData(BRIDGE_KEY) || "";
+    const url =
+      base.replace(/\/+$/, "") +
+      "/api/v1/figma/bridge/feed?since=" +
+      encodeURIComponent(last);
+    const response = await fetch(url);
+    if (!response.ok) throw new Error("feed HTTP " + response.status);
+    const feed = await response.json();
+    if (!feed || !feed.key) {
+      autoStatus("Auto: waiting for the first project…");
+      return;
+    }
+    if (feed.key === last) {
+      autoStatus("Auto: up to date — " + (feed.project_name || "project"));
+      return;
+    }
+    const count = await buildDesign(feed.payload);
+    figma.root.setPluginData(BRIDGE_KEY, feed.key);
+    autoStatus(
+      "Auto: built " + count + " frame(s) — " + (feed.project_name || "project"),
+    );
+    figma.notify(
+      "PixelPilot auto: built " + count + " frame(s) from " +
+        (feed.project_name || "the latest project"),
+    );
+  } catch (error) {
+    autoStatus(
+      "Auto error: " + (error && error.message ? error.message : String(error)),
+    );
+  }
+}
+
+function setAuto(enabled, base) {
+  const target = base || DEFAULT_BASE;
+  if (autoTimer) {
+    clearInterval(autoTimer);
+    autoTimer = null;
+  }
+  if (enabled) {
+    autoStatus("Auto: on — polling every 5s…");
+    void autoPoll(target);
+    autoTimer = setInterval(() => void autoPoll(target), 5000);
+  } else {
+    autoStatus("Auto: off");
+  }
+}
+
 figma.ui.onmessage = async (msg) => {
-  if (!msg || msg.type !== "import") return;
+  if (!msg) return;
+  if (msg.type === "auto") {
+    setAuto(Boolean(msg.enabled), msg.base);
+    return;
+  }
+  if (msg.type !== "import") return;
   try {
     const response = await fetch(msg.url);
     if (!response.ok) {
@@ -272,6 +355,13 @@ figma.ui.onmessage = async (msg) => {
     }
     const payload = await response.json();
     const count = await buildDesign(payload);
+    if (payload && payload.project && payload.project.id && payload.manifest_version) {
+      // Manual imports count as rendered too — Auto won't repeat them.
+      figma.root.setPluginData(
+        BRIDGE_KEY,
+        payload.project.id + ":" + payload.manifest_version,
+      );
+    }
     figma.notify("PixelPilot: built " + count + " frame(s) on a new page");
     figma.closePlugin();
   } catch (error) {

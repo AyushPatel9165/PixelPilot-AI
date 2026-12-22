@@ -139,3 +139,56 @@ def test_extract_file_key_variants():
         == "ABC111"
     )
     assert figma_service.extract_file_key("https://example.com/nope") is None
+
+
+# ── Plugin auto-render bridge (feed) ────────────────────────────────
+
+
+def test_bridge_feed_empty_before_any_manifest(client: TestClient):
+    response = client.get("/api/v1/figma/bridge/feed")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["has_update"] is False
+    assert body["key"] is None
+    assert body["payload"] is None
+
+
+def test_bridge_feed_returns_latest_payload_and_tracks_since(
+    client: TestClient,
+):
+    from tests.test_design_manifests import create_project, valid_manifest
+
+    project_id = create_project(client)
+    imported = client.post(
+        f"/api/v1/projects/{project_id}/manifests",
+        json=valid_manifest(),
+    )
+    assert imported.status_code == 201, imported.text
+
+    # First poll (no `since`) → update available with a stable key.
+    feed = client.get("/api/v1/figma/bridge/feed")
+    assert feed.status_code == 200, feed.text
+    body = feed.json()
+    expected_key = f"{project_id}:1"
+    assert body["has_update"] is True
+    assert body["key"] == expected_key
+    assert body["project_id"] == project_id
+    assert body["project_name"]
+    payload = body["payload"]
+    assert payload["schema"] == "pixelpilot.figma-payload/1"
+    assert payload["manifest_version"] == 1
+    assert payload["frames"], "feed must carry renderable frames"
+
+    # Plugin acks by echoing the key → no update until something changes.
+    again = client.get(
+        f"/api/v1/figma/bridge/feed?since={expected_key}"
+    )
+    assert again.status_code == 200, again.text
+    assert again.json()["has_update"] is False
+    assert again.json()["key"] == expected_key
+
+    # A different (stale) key means the plugin is behind → update again.
+    stale = client.get(
+        "/api/v1/figma/bridge/feed?since=00000000-0000-0000-0000-000000000000:9"
+    )
+    assert stale.json()["has_update"] is True

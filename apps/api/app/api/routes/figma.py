@@ -2,7 +2,8 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
@@ -13,9 +14,11 @@ from app.core.exceptions import (
 )
 from app.core.exceptions import DesignManifestNotFoundError
 from app.db.database import get_db
+from app.models.design_manifest import DesignManifest
 from app.models.project import Project
 from app.schemas.common import ErrorResponse
 from app.schemas.figma import (
+    FigmaBridgeFeedRead,
     FigmaConnectionRead,
     FigmaPayloadRead,
     FigmaVerifyRead,
@@ -141,3 +144,42 @@ def get_figma_payload(
     except DesignManifestNotFoundError:
         # Payload needs a manifest; expected before analysis/generation.
         return None
+
+
+@router.get(
+    "/figma/bridge/feed",
+    response_model=FigmaBridgeFeedRead,
+    responses=VERIFY_RESPONSES,
+    summary="Figma plugin auto-render feed (bridge)",
+    description=(
+        "Stateless feed for the plugin's Auto mode: returns the newest "
+        "manifest-backed payload with a `key` (project:version). The "
+        "plugin compares `key` with the last one it rendered (stored in "
+        "plugin data) and builds frames only when it changes — zero "
+        "clicks per project once Auto is on."
+    ),
+)
+def get_figma_bridge_feed(
+    since: str | None = Query(default=None, max_length=128),
+    session: Session = Depends(get_db),
+) -> FigmaBridgeFeedRead:
+    from app.services.figma_payload_service import build_figma_payload
+
+    latest = session.execute(
+        select(DesignManifest)
+        .order_by(DesignManifest.created_at.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if latest is None:
+        return FigmaBridgeFeedRead(has_update=False)
+
+    payload = build_figma_payload(session, latest.project_id)
+    project = session.get(Project, latest.project_id)
+    key = f"{latest.project_id}:{latest.version}"
+    return FigmaBridgeFeedRead(
+        has_update=since != key,
+        key=key,
+        project_id=latest.project_id,
+        project_name=project.name if project else None,
+        payload=payload,
+    )

@@ -1,4 +1,5 @@
 import re
+import shutil
 import uuid
 from pathlib import Path
 from uuid import UUID
@@ -108,6 +109,12 @@ def delete_project(
     session: Session = Depends(get_db),
 ) -> Response:
     project_service.delete_project(session, project_id)
+    # Per-project local files go with the row: generated build output
+    # (~90 MB with dependencies) and uploaded screenshots. Without this
+    # the data directory grows without bound (disk-exhaustion incident).
+    base = Path(__file__).resolve().parents[3] / "data"
+    shutil.rmtree(base / "generated" / str(project_id), ignore_errors=True)
+    shutil.rmtree(base / "screenshots" / str(project_id), ignore_errors=True)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
