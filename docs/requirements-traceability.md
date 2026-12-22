@@ -455,7 +455,7 @@ Coverage summary: 40 of 40 screen variants individually represented; 0 missing v
 - **Classification**: Visual observation only. Whether the visible clipping is a confirmed Figma source defect or a PDF render artifact is UNKNOWN.
 - **Classification**: Which component variants, text styles and dimensions are approved is UNKNOWN.
 - No repository source makes this clipping or incomplete inventory an existing implementation requirement.
-- Repository design-system surface (for comparison, not as approval): [components/design-system/](../apps/web/src/components/design-system/) — BreakpointPreview, ColorPalette, ComponentShowcase, DesignSystemSection, ShapeTokens, SpacingScale, TokenSummary, TypographyScale; tokens: Forest #263e35, Cream #eee9df, Ink #242b25; typography Inter; spacing 4/8/12/16/24/32/48 px; themes Light and Dark.
+- Repository design-system surface (for comparison, not as approval): the standalone `components/design-system/` showcase folder was removed during the2026-12-22 unused-file cleanup; the live design system lives in `ProjectDesignSystemPage.tsx` and the generated app. Tokens: Forest #263e35, Cream #eee9df, Ink #242b25; typography Inter; spacing 4/8/12/16/24/32/48 px; themes Light and Dark.
 
 ## O. Confirmed visual defects and clipping observations
 

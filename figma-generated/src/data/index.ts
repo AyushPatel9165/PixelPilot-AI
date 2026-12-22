@@ -1,5 +1,0 @@
-export * from './products'
-export * from './companies'
-export * from './testimonials'
-export * from './pricing'
-export * from './community'
