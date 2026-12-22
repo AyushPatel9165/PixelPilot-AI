@@ -7,11 +7,11 @@ Local-first, zero-cost storage: FastAPI + SQLite backend, React/Vite/TypeScript/
 
 | # | Screen | Route |
 |---|--------|-------|
-| 1 | Dashboard (workflow metrics) | `/dashboard` |
+| 1 | Dashboard (reference hero, metrics, 30-day chart, activity feed) | `/dashboard` |
 | 2 | Create New Project | `/projects/new` |
 | 3 | Website Analysis (live URL + fixtures, SSRF-guarded) | `/projects/:id/analysis` |
 | 4 | Design System (versioned manifests from real analysis) | `/projects/:id/design-system` |
-| 5 | Figma Generation (live connection + file verification) | `/projects/:id/figma` |
+| 5 | Figma Generation (live connection, file verify, **plugin payload**) | `/projects/:id/figma` |
 | 6 | Code Generation (manifest → runnable React app) | `/projects/:id/code` |
 | 7 | Validation & QA (13 checks, bounded auto-fix) | `/projects/:id/qa` |
 | 8 | Live Preview (1440/768/390 viewports) | `/projects/:id/preview` |
@@ -31,9 +31,9 @@ flowchart TB
 
     subgraph API["Backend — apps/api (FastAPI · Pydantic)"]
         direction TB
-        ROUTES["REST layer  /api/v1<br/>projects · analyses · manifests · generations · qa<br/>preview · export · activity · stats · figma"]
+        ROUTES["REST layer  /api/v1<br/>projects · analyses · manifests · generations · qa<br/>preview · export · activity · stats · figma · pipeline"]
         SERVICES["Domain services<br/>website_analyzer (SSRF-guarded) · design_system<br/>code_generator · figma_service · stats/activity"]
-        JOBS["Background runners<br/>AnalysisRunner · QARunner<br/>status machine: queued → running → completed/failed<br/>startup recovery marks stalled jobs failed"]
+        JOBS["Background runners<br/>AnalysisRunner · QARunner · PipelineRunner<br/>status machine: queued → running → completed/failed<br/>startup recovery marks stalled jobs failed"]
         ROUTES --> SERVICES
         SERVICES --> JOBS
     end
@@ -44,7 +44,7 @@ flowchart TB
         FS[("data/generated/project-id/<br/>runnable Vite app source + dist build")]
     end
 
-    EXT[("External systems<br/>Figma REST API — connection + file verify<br/>target websites — SSRF-guarded fetch")]
+    EXT[("External systems<br/>Figma REST API — read-only connection + verify<br/>Figma dev plugin — builds real frames from payload<br/>target websites — SSRF-guarded fetch")]
 
     CLIENT -->|"JSON over /api/v1<br/>(vite proxy in dev · nginx in Docker)"| ROUTES
     SERVICES --> DB
@@ -89,11 +89,13 @@ flowchart LR
 | 2 | Design System | `POST /manifests/generate` | `design_manifest_service` | `DesignManifest` v1..n | synchronous |
 | 3 | Figma verify | `POST /figma/verify` | `figma_service` (REST) | file metadata + `connected` status | synchronous + HTTP |
 | 4 | Code Generation | `POST /generation` | `code_generator` | 16-file Vite app + run record | synchronous |
-| 5 | Validation & QA | `POST /qa` | `qa_runner` | 13-check report + auto-fix log | background thread, poll status |
+| 5 | Validation & QA | `POST /qa` | `qa_runner` | 13-check report (9 executable + 4 Chromium) + auto-fix log | background thread, poll status |
 | 6 | Live Preview | `GET /preview/` | static file server | `dist/` (SPA + hashed assets) | on demand |
 | 7 | Export & Delivery | `GET /export/…` | zipfile / json builders | `source.zip`, `archive.json` | on demand |
 | — | Agent Activity | `GET /activity` | `activity_service` | newest-first event feed | derived |
-| — | Dashboard metrics | `GET /stats/dashboard` | `stats_service` | aggregate counters | derived |
+| — | Dashboard metrics | `GET /stats/dashboard` | `stats_service` | counters + 30-day buckets + event feed | derived |
+| — | **One-click pipeline** | `POST /projects/{id}/pipeline` | `pipeline_runner` | analysis → manifest → code → QA as one run | background thread, per-stage status |
+| — | Figma plugin payload | `GET /projects/{id}/figma/payload` | `figma_payload_service` | tokens/frames/sections JSON for the dev plugin | derived |
 
 ### Design principles
 
@@ -114,6 +116,7 @@ flowchart LR
 # API — http://localhost:8000  (docs at /docs)
 cd apps/api
 pip install -r requirements.txt
+python -m playwright install chromium   # real browser QA checks
 uvicorn --factory app.main:create_app --host 0.0.0.0 --port 8000
 
 # Web — http://localhost:5173 (proxies /api to :8000)
@@ -131,6 +134,21 @@ docker compose up --build
 ```
 
 SQLite data and generated applications persist in the `api-data` volume.
+
+### Real Figma generation (dev plugin)
+
+Figma's REST API is read-only, so file generation ships as a loadable
+development plugin in [`figma-plugin/`](figma-plugin/):
+
+1. Figma **desktop app** → *Plugins → Development → Import plugin from
+   manifest…* → select `figma-plugin/manifest.json` (one-time).
+2. Run the pipeline (or analysis + design system) so a manifest exists.
+3. *Plugins → Development → PixelPilot Import* → paste the project ID →
+   **Fetch & build frames** — editable frames land on a new page.
+
+Full walkthrough: [`figma-plugin/README.md`](figma-plugin/README.md).
+The plugin only reaches `http://localhost:8000` and carries no token.
+
 To enable live Figma verification, create `apps/api/.env` (or a `.env` next
 to `docker-compose.yml`) with:
 
@@ -141,7 +159,7 @@ FIGMA_API_TOKEN=figd_...
 ## Tests & CI
 
 ```bash
-cd apps/api && python -m pytest tests -q   # 176 tests
+cd apps/api && python -m pytest tests -q   # 185 tests
 cd apps/web && npm run typecheck && npm run lint && npm run build
 ```
 
@@ -153,6 +171,7 @@ typecheck/lint/build, and builds both Docker images on every push.
 ```
 apps/api/     FastAPI backend (routes, services, models, tests)
 apps/web/     React + Vite frontend
+figma-plugin/ Figma dev plugin (manifest + code.js + import guide)
 docs/         Requirements traceability & design audit
 design-reference/  Exported Figma design references (40 screens)
 ```
@@ -162,6 +181,7 @@ design-reference/  Exported Figma design references (40 screens)
 - Live website analysis: SSRF-guarded fetches (private ranges blocked),
   redirect limits, 15s timeout, 2MB cap.
 - Auto-fix loops are capped (max 2 attempts) and fully logged.
-- Browser QA checks are skipped with explicit reasons until an approved
-  browser dependency exists — never reported as passing.
+- Browser QA runs real Chromium (console, failed requests, overflow at
+  1440/768/390, token fidelity); if Chromium is unavailable the checks
+  skip with an explicit reason — never reported as passing.
 - Tokens (`FIGMA_API_TOKEN`) stay server-side in git-ignored `.env`.

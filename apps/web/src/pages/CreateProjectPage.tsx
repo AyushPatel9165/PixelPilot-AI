@@ -286,13 +286,17 @@ export function CreateProjectPage() {
               </div>
               <div className="py-3">
                 <dt className="text-xs text-muted">Target devices</dt>
-                <dd className="mt-1 font-medium capitalize text-foreground">
-                  {values.targetDevices.length > 0 ? values.targetDevices.join(', ') : 'None selected'}
+                <dd className="mt-1 font-medium text-foreground">
+                  {values.targetDevices.length > 0
+                    ? values.targetDevices.map((device) => device.charAt(0).toUpperCase() + device.slice(1)).join(', ')
+                    : 'None selected'}
                 </dd>
               </div>
               <div className="py-3">
                 <dt className="text-xs text-muted">Theme</dt>
-                <dd className="mt-1 font-medium capitalize text-foreground">{values.themePreference}</dd>
+                <dd className="mt-1 font-medium text-foreground">
+                  {values.themePreference.charAt(0).toUpperCase() + values.themePreference.slice(1)}
+                </dd>
               </div>
             </dl>
           </section>
@@ -302,7 +306,7 @@ export function CreateProjectPage() {
             <ol className="mt-3 space-y-3 text-xs leading-5 text-muted">
               <li className="flex gap-2">
                 <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface text-[11px] font-semibold text-primary">1</span>
-                Save a draft project in the local database.
+                Save the project in the local database.
               </li>
               <li className="flex gap-2">
                 <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface text-[11px] font-semibold text-primary">2</span>
@@ -310,7 +314,7 @@ export function CreateProjectPage() {
               </li>
             </ol>
             <p className="mt-3 border-t border-border/70 pt-3 text-xs leading-5 text-muted">
-              This step only saves the project setup — analysis runs on the next screen with SSRF-guarded fetches.
+              The pipeline runs in the background — follow its stages live on the project overview.
             </p>
           </section>
         </aside>
