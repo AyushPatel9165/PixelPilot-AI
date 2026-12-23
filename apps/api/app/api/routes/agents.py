@@ -76,6 +76,13 @@ def _resolve_reference(reference: str) -> str:
         raise _invalid_reference(
             f"'{reference}' is not a valid URL or website name."
         )
+    # Strict charset: only letters, digits, dots and hyphens. Garbage
+    # like '!!!bad!!!' must be rejected, not silently sanitised into a
+    # different (possibly live) domain.
+    if not re.fullmatch(r"[a-z0-9.-]+", candidate_name):
+        raise _invalid_reference(
+            f"'{reference}' is not a valid URL or website name."
+        )
     safe_name = re.sub(r"[^a-z0-9.-]", "", candidate_name).strip(".-")
     if not safe_name or "." in safe_name:
         raise _invalid_reference(

@@ -229,3 +229,25 @@ def test_agent_bundle_contains_all_deliverables(client: TestClient):
         payload = _json.loads(archive.read("figma/payload.json"))
         assert payload["schema"] == "pixelpilot.figma-payload/1"
         assert payload["frames"], "payload must include frames"
+
+
+def test_run_agent_rejects_garbage_bare_name(client: TestClient):
+    """Punctuation soup must422 — never sanitise into a different domain.
+
+    Regression: '!!!bad!!!' used to strip down to 'bad' and resolve to
+    a live site, creating a junk project from garbage input.
+    """
+    before = client.get("/api/v1/projects", params={"page_size": 100}).json()[
+        "total"
+    ]
+    response = client.post(
+        "/api/v1/agents/run",
+        json={"reference": "!!!bad!!!"},
+    )
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert detail["error"] == "invalid_reference"
+    after = client.get("/api/v1/projects", params={"page_size": 100}).json()[
+        "total"
+    ]
+    assert after == before, "no project may be created from garbage input"
