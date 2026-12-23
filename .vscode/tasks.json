@@ -1,0 +1,45 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Setup API (first run only)",
+      "type": "shell",
+      "command": "python -m venv .venv && .venv/bin/python -m pip install -r requirements.txt && .venv/bin/python -m playwright install chromium",
+      "windows": {
+        "command": "python -m venv .venv && .venv\\Scripts\\python.exe -m pip install -r requirements.txt && .venv\\Scripts\\python.exe -m playwright install chromium"
+      },
+      "options": { "cwd": "${workspaceFolder}/apps/api" },
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "shared" }
+    },
+    {
+      "label": "Setup Web (first run only)",
+      "type": "shell",
+      "command": "npm ci",
+      "options": { "cwd": "${workspaceFolder}/apps/web" },
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "shared" }
+    },
+    {
+      "label": "API server (uvicorn)",
+      "type": "shell",
+      "command": ".venv/bin/python -m uvicorn --factory app.main:create_app --host 0.0.0.0 --port 8000",
+      "windows": {
+        "command": ".venv\\Scripts\\python.exe -m uvicorn --factory app.main:create_app --host 0.0.0.0 --port 8000"
+      },
+      "options": { "cwd": "${workspaceFolder}/apps/api" },
+      "problemMatcher": [],
+      "isBackground": true,
+      "presentation": { "reveal": "always", "group": "servers", "panel": "dedicated" }
+    },
+    {
+      "label": "Web dev server (vite)",
+      "type": "shell",
+      "command": "npm run dev",
+      "options": { "cwd": "${workspaceFolder}/apps/web" },
+      "problemMatcher": [],
+      "isBackground": true,
+      "presentation": { "reveal": "always", "group": "servers", "panel": "dedicated" }
+    }
+  ]
+}
