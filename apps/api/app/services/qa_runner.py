@@ -681,21 +681,22 @@ def _run_browser_checks(root: Path) -> list[dict[str, Any]]:
         ]
 
     def _result(check_id: str, name: str, problems: list[str], ok_msg: str) -> dict:
-        started = time.time()
+        # Duration must cover the actual browser session — capturing the
+        # start here (after the work) reported every check as0ms.
         if problems:
             return _check(
                 check_id,
                 name,
                 "failed",
                 f"{len(problems)} problem(s) detected",
-                started,
+                started_all,
                 details="\n".join(problems[:30]),
                 suggestion=(
                     "Fix the issues listed in details in the generated "
                     "sources, rebuild, then re-run QA."
                 ),
             )
-        return _check(check_id, name, "passed", ok_msg, started)
+        return _check(check_id, name, "passed", ok_msg, started_all)
 
     by_id = {check_id: name for check_id, name in BROWSER_CHECKS}
     return [

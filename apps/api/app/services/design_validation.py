@@ -101,6 +101,30 @@ def build_design_validation(session: Session, project_id: UUID) -> dict:
                f"{', '.join(missing)}." if missing else "; all fields observed."),
         ))
 
+        # Freshness: a completed analysis NEWER than the manifest means the
+        # manifest (and the Figma payload built from it) no longer matches
+        # the latest website content — surface it so the design system can
+        # be regenerated instead of silently shipping mixed sources.
+        newest_analysis = _latest(session, Analysis, project_id)
+        if newest_analysis is not None and newest_analysis.status == "completed":
+            if newest_analysis.created_at > manifest_row.created_at:
+                checks.append(_entry(
+                    "design_matches_latest_analysis",
+                    "Design system matches the latest analysis",
+                    "warning",
+                    "A newer website analysis exists than the design manifest "
+                    "— regenerate the design system so frames and copy follow "
+                    "the latest analysis.",
+                ))
+            else:
+                checks.append(_entry(
+                    "design_matches_latest_analysis",
+                    "Design system matches the latest analysis",
+                    "passed",
+                    f"Manifest v{manifest_row.version} is current with the "
+                    "latest analysis.",
+                ))
+
     # ──3. Color tokens (realistic, valid hex) ──
     styles = (manifest or {}).get("styles") or {}
     color_entries = styles.get("colors") or []

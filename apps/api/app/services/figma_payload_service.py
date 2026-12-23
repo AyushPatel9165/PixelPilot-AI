@@ -40,11 +40,27 @@ def _observed_value(node: Any, default: Any = None) -> Any:
     return node
 
 
-def _analysis_content(session: Session, project_id: UUID) -> dict[str, Any]:
-    """Latest completed analysis → section bodies and button labels."""
+def _analysis_content(
+    session: Session,
+    project_id: UUID,
+    not_after: datetime | None = None,
+) -> dict[str, Any]:
+    """Completed analysis → section bodies and button labels.
+
+    ``not_after`` pairs the content with the manifest it belongs to: only
+    analyses created at or before the manifest count. Without this, a
+    newer re-analysis mixes with an older manifest (Stripe buttons under
+    fixture frame titles) — an incoherent Figma payload.
+    """
     analyses = AnalysisService.list_project_analyses(session, project_id)
     completed = next(
-        (a for a in analyses if a.status == "completed" and a.result),
+        (
+            a
+            for a in analyses
+            if a.status == "completed"
+            and a.result
+            and (not_after is None or a.created_at <= not_after)
+        ),
         None,
     )
     bodies: dict[str, str] = {}
@@ -111,7 +127,9 @@ def build_figma_payload(session: Session, project_id: UUID) -> dict[str, Any]:
     section_nodes = [
         n for n in (manifest.get("nodes") or []) if n.get("node_type") == "SECTION"
     ]
-    content = _analysis_content(session, project_id)
+    content = _analysis_content(
+        session, project_id, not_after=manifest_response.created_at
+    )
 
     def color_value(name_or_value: str | None) -> str | None:
         if not name_or_value:

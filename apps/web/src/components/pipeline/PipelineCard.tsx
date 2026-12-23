@@ -66,10 +66,17 @@ function stageIcon(status: PipelineStageStatus) {
 
 export function PipelineCard() {
   const project = useOutletContext<ProjectWorkspace>()
+  const hasLiveUrl = project.websiteUrl.trim().length > 0
   const [run, setRun] = useState<ApiPipelineRun | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
-  const [mode, setMode] = useState<'fixture' | 'restricted_live'>('fixture')
+  // null = the user has not picked a source yet → auto-select the live
+  // URL when the project has one. A URL project must never silently
+  // re-run the bundled demo fixture (that produced "Northstar Studio"
+  // content on a Stripe project).
+  const [mode, setMode] = useState<'fixture' | 'restricted_live' | null>(null)
+  const effectiveMode: 'fixture' | 'restricted_live' =
+    mode ?? (hasLiveUrl ? 'restricted_live' : 'fixture')
   const [error, setError] = useState<string | null>(null)
   const timerRef = useRef<number | null>(null)
 
@@ -111,8 +118,8 @@ export function PipelineCard() {
     setError(null)
     try {
       const started = await startPipeline(project.id, {
-        mode,
-        fixture_id: mode === 'fixture' ? 'landing-v1' : undefined,
+        mode: effectiveMode,
+        fixture_id: effectiveMode === 'fixture' ? 'landing-v1' : undefined,
       })
       setRun(started)
     } catch (caught) {
@@ -122,7 +129,6 @@ export function PipelineCard() {
     }
   }
 
-  const hasLiveUrl = project.websiteUrl.trim().length > 0
   const stageEntries = ORDER.map((name) => ({
     name,
     entry: run?.stages.find((s) => s.stage === name) ?? null,
@@ -189,7 +195,7 @@ export function PipelineCard() {
           <label className="text-xs font-medium text-foreground">
             Analysis source
             <select
-              value={mode}
+              value={effectiveMode}
               onChange={(event) =>
                 setMode(event.target.value as 'fixture' | 'restricted_live')
               }

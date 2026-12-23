@@ -234,3 +234,86 @@ def test_bridge_feed_serves_validated_payload_and_tracks_since(
         "/api/v1/figma/bridge/feed?since=00000000-0000-0000-0000-000000000000:9"
     )
     assert stale.json()["has_update"] is True
+
+
+# ── Analysis ↔ manifest pairing (coherent payload) ──────────────────
+
+
+def _run_fixture_analysis(client: TestClient, project_id: str) -> None:
+    import time
+
+    submitted = client.post(
+        f"/api/v1/projects/{project_id}/analyses",
+        json={"mode": "fixture", "fixture_id": "landing-v1"},
+    )
+    assert submitted.status_code == 202, submitted.text
+    analysis_id = submitted.json()["id"]
+    deadline = time.time() + 15.0
+    while time.time() < deadline:
+        current = client.get(
+            f"/api/v1/projects/{project_id}/analyses/{analysis_id}"
+        )
+        assert current.status_code == 200, current.text
+        status = current.json()["status"]
+        if status == "completed":
+            return
+        assert status != "failed", current.text
+        time.sleep(0.2)
+    raise AssertionError("fixture analysis did not complete in time")
+
+
+def test_payload_pairs_analysis_that_preceded_the_manifest(client: TestClient):
+    """Analysis first, manifest second → payload carries that analysis."""
+    from tests.test_design_manifests import create_project, valid_manifest
+
+    project_id = create_project(client)
+    _run_fixture_analysis(client, project_id)
+    imported = client.post(
+        f"/api/v1/projects/{project_id}/manifests",
+        json=valid_manifest(),
+    )
+    assert imported.status_code == 201, imported.text
+
+    payload = client.get(
+        f"/api/v1/projects/{project_id}/figma/payload"
+    ).json()
+    assert payload["buttons"], "analysis buttons must flow into the payload"
+
+    report = client.get(
+        f"/api/v1/projects/{project_id}/design-validation"
+    ).json()
+    by_id = {c["id"]: c for c in report["checks"]}
+    assert (
+        by_id["design_matches_latest_analysis"]["status"] == "passed"
+    ), by_id.get("design_matches_latest_analysis")
+
+
+def test_payload_excludes_analysis_newer_than_manifest(client: TestClient):
+    """A re-analysis AFTER the manifest must not mix into its payload.
+
+    Regression: 'Stripe Test' re-ran analysis after a fixture manifest and
+    the payload combined Stripe buttons with Northstar fixture frames.
+    """
+    from tests.test_design_manifests import create_project, valid_manifest
+
+    project_id = create_project(client)
+    imported = client.post(
+        f"/api/v1/projects/{project_id}/manifests",
+        json=valid_manifest(),
+    )
+    assert imported.status_code == 201, imported.text
+    _run_fixture_analysis(client, project_id)  # newer than the manifest
+
+    payload = client.get(
+        f"/api/v1/projects/{project_id}/figma/payload"
+    ).json()
+    assert payload["buttons"] == [], (
+        "analysis newer than the manifest must not leak into the payload"
+    )
+
+    report = client.get(
+        f"/api/v1/projects/{project_id}/design-validation"
+    ).json()
+    by_id = {c["id"]: c for c in report["checks"]}
+    freshness = by_id.get("design_matches_latest_analysis")
+    assert freshness is not None and freshness["status"] == "warning", freshness
