@@ -15,6 +15,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import threading
 from pathlib import Path
 from typing import Any, Callable
@@ -61,13 +62,31 @@ _SECRET_PATTERNS = [
 NODE_AVAILABLE = shutil.which("npm") is not None and shutil.which("npx") is not None
 
 
+def _spawn_command(args: list[str]) -> list[str]:
+    """Resolve Windows command shims before spawning.
+
+    On Windows npm/npx are installed as ``.cmd``/``.bat`` shims, and
+    CreateProcess cannot execute those directly — it fails with
+    ``WinError2: The system cannot find the file specified`` even though
+    ``shutil.which`` finds them (it honours PATHEXT). Wrapping in
+    ``cmd.exe /c`` runs the shim correctly. POSIX and .exe targets are
+    returned unchanged.
+    """
+    if sys.platform != "win32" or not args:
+        return args
+    resolved = shutil.which(args[0])
+    if resolved and resolved.lower().endswith((".cmd", ".bat")):
+        return ["cmd", "/c", *args]
+    return args
+
+
 def _run_command(
     args: list[str], cwd: Path, timeout: int
 ) -> tuple[bool, str]:
     """Run a subprocess, returning (ok, tail-of-output)."""
     try:
         proc = subprocess.run(
-            args,
+            _spawn_command(args),
             cwd=str(cwd),
             capture_output=True,
             text=True,

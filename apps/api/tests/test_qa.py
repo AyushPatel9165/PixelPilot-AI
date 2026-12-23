@@ -168,3 +168,62 @@ def test_normalize_hex_color_expands_shorthand():
     assert _normalize_hex_color(" #AbCdEf ") == "#abcdef"
     assert _normalize_hex_color("#fff") == _normalize_hex_color("#ffffff")
     assert _normalize_hex_color("rgb(1, 2, 3)") == "rgb(1, 2, 3)"
+
+
+# ── Windows command shims (.cmd) ────────────────────────────────────
+
+
+def test_spawn_command_wraps_windows_cmd_shims(monkeypatch):
+    """npm.cmd on Windows needs `cmd /c` — CreateProcess can't run it.
+
+    Regression: on Windows the QA dependency check died with
+    ``[WinError2] The system cannot find the file specified`` because
+    subprocess was given bare ``npm`` (a .cmd shim) to execute.
+    """
+    from app.services import qa_runner
+
+    monkeypatch.setattr(qa_runner.sys, "platform", "win32")
+    monkeypatch.setattr(
+        qa_runner.shutil,
+        "which",
+        lambda name: r"C:\Program Files\nodejs\npm.cmd",
+    )
+    assert qa_runner._spawn_command(["npm", "install"]) == [
+        "cmd", "/c", "npm", "install",
+    ]
+    assert qa_runner._spawn_command(["npx", "tsc", "--noEmit"]) == [
+        "cmd", "/c", "npx", "tsc", "--noEmit",
+    ]
+
+
+def test_spawn_command_posix_passthrough(monkeypatch):
+    from app.services import qa_runner
+
+    monkeypatch.setattr(qa_runner.sys, "platform", "linux")
+    monkeypatch.setattr(
+        qa_runner.shutil, "which", lambda name: "/usr/bin/npm"
+    )
+    assert qa_runner._spawn_command(["npm", "install"]) == [
+        "npm", "install",
+    ]
+
+
+def test_spawn_command_win32_exe_passthrough(monkeypatch):
+    """Real .exe targets on Windows must not be wrapped in cmd /c."""
+    from app.services import qa_runner
+
+    monkeypatch.setattr(qa_runner.sys, "platform", "win32")
+    monkeypatch.setattr(
+        qa_runner.shutil,
+        "which",
+        lambda name: r"C:\tools\python.exe",
+    )
+    assert qa_runner._spawn_command(["python", "--version"]) == [
+        "python", "--version",
+    ]
+
+
+def test_spawn_command_empty_args_unwrap_safe():
+    from app.services import qa_runner
+
+    assert qa_runner._spawn_command([]) == []
