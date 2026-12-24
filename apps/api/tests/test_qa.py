@@ -568,15 +568,19 @@ def test_check_dependencies_validates_package_json(monkeypatch, tmp_path):
     (bad_deps / "package.json").write_text('{"dependencies": []}', encoding="utf-8")
     assert qa_runner._check_dependencies(bad_deps)["status"] == "failed"
 
-    # Symlink package.json escaping project dir
+    # Symlink package.json escaping project dir (when OS permits symlinks)
     outside = tmp_path / "outside.json"
     outside.write_text('{"name": "escape"}', encoding="utf-8")
     escape_dir = tmp_path / "escape"
     escape_dir.mkdir()
-    (escape_dir / "package.json").symlink_to(outside)
-    res = qa_runner._check_dependencies(escape_dir)
-    assert res["status"] == "failed"
-    assert "outside generated project directory" in (res["details"] or "")
+    try:
+        (escape_dir / "package.json").symlink_to(outside)
+    except OSError:
+        pass
+    else:
+        res = qa_runner._check_dependencies(escape_dir)
+        assert res["status"] == "failed"
+        assert "outside generated project directory" in (res["details"] or "")
 
     assert called is False
 

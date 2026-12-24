@@ -43,7 +43,14 @@ ERROR_RESPONSES = {
 
 # Never ship these with a source export.
 _EXCLUDED_DIRS = {"node_modules", "dist", ".git", "__pycache__"}
-_EXCLUDED_SUFFIXES = {".db", ".db-wal", ".db-shm"}
+_EXCLUDED_SUFFIXES = {".db", ".db-wal", ".db-shm", ".pem", ".key", ".p12", ".pfx"}
+
+
+def _is_secret_or_env_file(filename: str) -> bool:
+    lowered = filename.lower()
+    if lowered == ".env.example":
+        return False
+    return lowered == ".env" or lowered.startswith(".env.")
 
 
 def _load_project(session: Session, project_id: UUID) -> Project:
@@ -83,7 +90,9 @@ def export_source(
             relative = path.relative_to(root)
             if any(part in _EXCLUDED_DIRS for part in relative.parts):
                 continue
-            if path.suffix in _EXCLUDED_SUFFIXES:
+            if path.suffix.lower() in _EXCLUDED_SUFFIXES:
+                continue
+            if _is_secret_or_env_file(path.name):
                 continue
             archive.write(path, arcname=str(relative))
     payload = buffer.getvalue()

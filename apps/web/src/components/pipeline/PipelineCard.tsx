@@ -227,7 +227,7 @@ export function PipelineCard() {
               return (
                 <li
                   key={name}
-                  className="flex items-center gap-3 rounded-control border border-border bg-canvas px-3 py-2.5"
+                  className="flex min-w-0 items-center gap-3 rounded-control border border-border bg-canvas px-3 py-2.5"
                 >
                   <span className="grid size-7 shrink-0 place-items-center rounded-control bg-surface text-primary">
                     <Icon aria-hidden="true" size={14} />

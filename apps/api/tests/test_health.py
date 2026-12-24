@@ -73,3 +73,34 @@ def test_cors_allows_only_configured_frontend_origin(database: Database) -> None
     assert allowed.headers["access-control-allow-origin"] == "http://localhost:5173"
     assert disallowed.status_code == 400
     assert "access-control-allow-origin" not in disallowed.headers
+
+
+def test_cors_allows_null_origin_for_figma_plugin(database: Database) -> None:
+    settings = Settings(
+        _env_file=None,
+        environment="test",
+        database_url=database.database_url,
+        cors_origins=["http://localhost:5173", "null"],
+        log_level="CRITICAL",
+    )
+    app = create_app(settings=settings, database=database)
+    with TestClient(app) as test_client:
+        preflight = test_client.options(
+            "/api/v1/projects",
+            headers={
+                "Origin": "null",
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+        actual = test_client.get(
+            "/health",
+            headers={"Origin": "null"},
+        )
+
+    assert preflight.status_code == 200
+    assert preflight.headers["access-control-allow-origin"] == "null"
+    # GET against a route that requires auth/params may 4xx, but CORS header
+    # must still be present (preflight-style echo).
+    assert "access-control-allow-origin" in actual.headers
+    assert actual.headers["access-control-allow-origin"] == "null"

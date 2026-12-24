@@ -119,7 +119,7 @@ def read_generated_file(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             detail="File is too large to preview.",
         )
-    content = target.read_text(encoding="utf-8", errors="replace")
+    content = target.read_bytes().decode("utf-8", errors="replace")
     return GeneratedFileRead(path=path, content=content, size_bytes=size)
 
 
