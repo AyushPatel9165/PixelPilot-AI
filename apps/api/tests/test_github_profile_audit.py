@@ -386,4 +386,5 @@ def test_responsive_evidence_and_manifest_excludes_github_chrome():
     assert "button/block-user" not in component_names
     assert "button/follow" in component_names
     assert "spacing_scale" not in manifest.missing_fields
+    assert all(c.value.startswith("#") for c in manifest.styles.colors)
     _ = build_figma_payload

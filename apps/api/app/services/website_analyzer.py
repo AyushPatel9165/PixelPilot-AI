@@ -317,6 +317,7 @@ _GITHUB_ACCOUNT_CONTROL_LABELS = frozenset(
         "sign up",
         "appearance settings",
         "dismiss alert",
+        "dismiss error",
         "block or report",
         "block user",
         "report abuse",

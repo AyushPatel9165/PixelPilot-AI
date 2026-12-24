@@ -180,14 +180,26 @@ def build_manifest(project: Project, analysis: Any) -> DesignManifestSchema:
         raw_norm = str(sample.get("normalized_value") or "").strip().lower()
         if raw_norm in ("rgba(0, 0, 0, 0)", "transparent"):
             continue
-        value = _value(sample.get("value"))
+        raw_val = _value(sample.get("value"))
+        # Prefer normalized hex value so DesignManifest color tokens are always valid CSS hex.
+        if raw_norm.startswith("#"):
+            value = raw_norm
+        elif isinstance(raw_val, str) and raw_val.strip().startswith("#"):
+            value = raw_val.strip().lower()
+        else:
+            rgb_parsed = _parse_color(raw_norm or str(raw_val or ""))
+            if rgb_parsed is not None:
+                r, g, b = (round(c * 255) for c in rgb_parsed)
+                value = f"#{r:02x}{g:02x}{b:02x}"
+            else:
+                value = raw_val
         prop = _value(sample.get("css_property")) or "unknown"
         usage = _value(sample.get("usage_count")) or 0
         dedup_key = raw_norm or (value.strip().lower() if isinstance(value, str) else "")
         if not dedup_key or dedup_key in seen_norm_colors:
             continue
         seen_norm_colors.add(dedup_key)
-        if isinstance(value, str) and value.strip() and value.strip().lower() != "transparent":
+        if isinstance(value, str) and value.strip().startswith("#"):
             observed_colors.append((value.strip(), str(prop), int(usage), sample))
     observed_colors.sort(key=lambda item: item[2], reverse=True)
 
