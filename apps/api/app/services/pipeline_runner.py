@@ -29,6 +29,7 @@ from app.models.qa import QARun
 from app.schemas.pipeline import PipelineRunRead
 from app.services import code_generator, design_system_service
 from app.services.analysis_runner import AnalysisRunner
+from app.services.design_validation import build_design_validation
 from app.services.qa_runner import execute_qa
 
 ANALYSIS_TIMEOUT_SECONDS = 180.0
@@ -267,18 +268,55 @@ class PipelineRunner:
                     qa_run.finished_at = utc_now()
                     session.commit()
 
+            with self._database.session_factory() as session:
+                delivery = build_design_validation(session, project_id)
+
             qa_detail = (
                 f"{passed} passed, {failed} failed, {skipped} skipped"
                 + (f", auto-fixes: {attempts}" if attempts else "")
             )
-            self._set_stage(run_id, stage, "completed", qa_detail)
-            self._set_stage(
-                run_id,
-                stage,
-                "completed",
-                qa_detail,
-                terminal_run="completed",
-            )
+            delivery_status = delivery.get("status", "failed")
+            if delivery_status == "failed":
+                failing_labels = [
+                    check["label"]
+                    for check in delivery.get("checks", [])
+                    if check.get("status") == "failed"
+                ]
+                summary_detail = f"{qa_detail} · delivery FAILED"
+                message = (
+                    "Delivery validation failed: "
+                    + (", ".join(failing_labels) if failing_labels else "check report for details")
+                )
+                self._set_stage(run_id, stage, "completed", summary_detail)
+                self._set_stage(
+                    run_id,
+                    stage,
+                    "completed",
+                    summary_detail,
+                    terminal_run="failed",
+                    error_code="DeliveryValidationFailed",
+                    error_message=message,
+                )
+            elif delivery_status == "completed_with_warnings":
+                summary_detail = f"{qa_detail} · delivery passed with warnings"
+                self._set_stage(run_id, stage, "completed", summary_detail)
+                self._set_stage(
+                    run_id,
+                    stage,
+                    "completed",
+                    summary_detail,
+                    terminal_run="completed",
+                )
+            else:
+                summary_detail = f"{qa_detail} · delivery passed"
+                self._set_stage(run_id, stage, "completed", summary_detail)
+                self._set_stage(
+                    run_id,
+                    stage,
+                    "completed",
+                    summary_detail,
+                    terminal_run="completed",
+                )
 
         except Exception as exc:  # noqa: BLE001 — failure persists on the run
             code = type(exc).__name__

@@ -129,10 +129,34 @@ class PageMetadata(StrictSchema):
     tags: Observation[list[MetadataTag]]
 
 
+NavigationCategory = Literal["primary", "footer", "cta", "content"]
+ColorRole = Literal[
+    "background",
+    "text",
+    "primary",
+    "secondary",
+    "border",
+    "accent",
+    "decorative",
+    "transparent",
+    "gradient",
+]
+AssetSourceType = Literal["img", "srcset", "picture", "css_background", "other"]
+AssetVerificationStatus = Literal[
+    "verified", "broken", "blocked", "unverified", "skipped"
+]
+BrowserVerificationStatus = Literal["verified", "skipped", "failed"]
+
+
 class NavigationItem(StrictSchema):
     label: Observation[str]
     href: Observation[str]
     role: Observation[str]
+    normalized_url: str | None = None
+    category: NavigationCategory = "content"
+    occurrences: int = Field(default=1, ge=1)
+    is_external: bool = False
+    accessible_name: str | None = None
 
 
 class ContentSection(StrictSchema):
@@ -141,17 +165,43 @@ class ContentSection(StrictSchema):
     text: Observation[str]
 
 
+class TypographyStyleEntry(StrictSchema):
+    category: Literal["heading", "body", "label", "button", "other"]
+    selector: str
+    font_family: str | None = None
+    font_size_px: float | None = None
+    font_weight: int | None = None
+    line_height: str | None = None
+    letter_spacing: str | None = None
+    provenance: ObservationProvenance = "observed"
+
+
 class Typography(StrictSchema):
     font_families: Observation[list[str]]
     font_sizes_px: Observation[list[float]]
     font_weights: Observation[list[int]]
     line_heights_px: Observation[list[float]]
+    raw_font_declarations: list[str] = Field(default_factory=list)
+    resolved_font_families: list[str] = Field(default_factory=list)
+    fallback_fonts: list[str] = Field(default_factory=list)
+    unresolved_variables: list[str] = Field(default_factory=list)
+    letter_spacings: list[str] = Field(default_factory=list)
+    line_heights_raw: list[str] = Field(default_factory=list)
+    hierarchy: list[TypographyStyleEntry] = Field(default_factory=list)
 
 
 class ColorSample(StrictSchema):
     value: Observation[str]
     css_property: Observation[str]
     usage_count: Observation[int]
+    normalized_value: str | None = None
+    format: str | None = None
+    role: ColorRole | None = None
+    is_transparent: bool = False
+    is_gradient_stop: bool = False
+    source_variable: str | None = None
+    provenance: ObservationProvenance | None = None
+    confidence: float | None = Field(default=None, ge=0, le=1)
 
 
 class Dimensions(StrictSchema):
@@ -171,6 +221,16 @@ class AssetObservation(StrictSchema):
     alt: Observation[str]
     rendered_width_px: Observation[float]
     rendered_height_px: Observation[float]
+    normalized_url: str | None = None
+    source_type: AssetSourceType = "img"
+    loading: str | None = None
+    declared_width: int | None = None
+    declared_height: int | None = None
+    occurrences: int = Field(default=1, ge=1)
+    verification_status: AssetVerificationStatus = "unverified"
+    http_status: int | None = None
+    content_type: str | None = None
+    verification_error: str | None = None
 
 
 class FormFieldObservation(StrictSchema):
@@ -178,12 +238,15 @@ class FormFieldObservation(StrictSchema):
     name: Observation[str]
     label: Observation[str]
     required: Observation[bool]
+    accessible_name: str | None = None
+    selector: str | None = None
 
 
 class FormObservation(StrictSchema):
     method: Observation[str]
     action: Observation[str]
     fields: Observation[list[FormFieldObservation]]
+    selector: str | None = None
 
 
 class ButtonObservation(StrictSchema):
@@ -191,11 +254,31 @@ class ButtonObservation(StrictSchema):
     type: Observation[str]
     disabled: Observation[bool]
     visible: Observation[bool]
+    element_tag: str = "button"
+    role: str = "button"
+    accessible_name: str | None = None
+    selector: str | None = None
+    href: str | None = None
+    occurrences: int = Field(default=1, ge=1)
+    attributes: dict[str, str] = Field(default_factory=dict)
+
+
+class InteractiveComponentObservation(StrictSchema):
+    component_type: str
+    element_tag: str
+    role: str
+    accessible_name: str | None = None
+    selector: str | None = None
+    occurrences: int = Field(default=1, ge=1)
+    attributes: dict[str, str] = Field(default_factory=dict)
 
 
 class ControlsObservation(StrictSchema):
     forms: Observation[list[FormObservation]]
     buttons: Observation[list[ButtonObservation]]
+    components: list[InteractiveComponentObservation] = Field(default_factory=list)
+    raw_element_count: int = Field(default=0, ge=0)
+    unique_pattern_count: int = Field(default=0, ge=0)
 
 
 class ResponsiveObservation(StrictSchema):
@@ -203,6 +286,39 @@ class ResponsiveObservation(StrictSchema):
     navigation_visible: Observation[bool]
     horizontal_overflow: Observation[bool]
     visible_heading_count: Observation[int]
+    viewport_label: str | None = None
+    screenshot_url: str | None = None
+    document_width_px: int | None = None
+    document_height_px: int | None = None
+    console_error_count: int | None = None
+    failed_request_count: int | None = None
+    status: BrowserVerificationStatus = "skipped"
+    skip_reason: str | None = None
+
+
+class AnalysisMetrics(StrictSchema):
+    total_links: int = Field(default=0, ge=0)
+    unique_links: int = Field(default=0, ge=0)
+    duplicate_links_removed: int = Field(default=0, ge=0)
+    raw_colors: int = Field(default=0, ge=0)
+    semantic_color_tokens: int = Field(default=0, ge=0)
+    transparent_colors: int = Field(default=0, ge=0)
+    gradient_colors: int = Field(default=0, ge=0)
+    raw_font_declarations: int = Field(default=0, ge=0)
+    resolved_font_families: int = Field(default=0, ge=0)
+    fallback_fonts_filtered: int = Field(default=0, ge=0)
+    raw_interactive_elements: int = Field(default=0, ge=0)
+    unique_component_patterns: int = Field(default=0, ge=0)
+    extracted_assets: int = Field(default=0, ge=0)
+    verified_assets: int = Field(default=0, ge=0)
+    broken_assets: int = Field(default=0, ge=0)
+    blocked_assets: int = Field(default=0, ge=0)
+    unverified_assets: int = Field(default=0, ge=0)
+    analysis_mode: Literal["static", "browser_verified"] = "static"
+    browser_status: BrowserVerificationStatus = "skipped"
+    browser_skip_reason: str | None = None
+    console_errors: list[str] = Field(default_factory=list)
+    failed_requests: list[str] = Field(default_factory=list)
 
 
 class AnalysisWarning(StrictSchema):
@@ -239,6 +355,7 @@ class AnalysisResult(StrictSchema):
     responsive: Observation[list[ResponsiveObservation]]
     warnings: list[AnalysisWarning]
     truncation: Truncation
+    metrics: AnalysisMetrics | None = None
 
 
 class AnalysisResponse(StrictSchema):

@@ -1,5 +1,6 @@
 """Figma connection schemas (Screen 5 — connection & verification)."""
 
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -13,6 +14,10 @@ class FigmaConnectionRead(BaseModel):
     configured: bool
     handle: str | None = Field(default=None, max_length=255)
     email: str | None = Field(default=None, max_length=255)
+    status: Literal["not_configured", "connected", "invalid_token", "unreachable"] = (
+        "not_configured"
+    )
+    message: str | None = Field(default=None, max_length=500)
 
 
 class FigmaVerifyRead(BaseModel):
@@ -39,6 +44,7 @@ class FigmaPayloadRead(BaseModel):
     tokens: dict = Field(default_factory=dict)
     buttons: list[str] = Field(default_factory=list)
     frames: list[dict] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
     manifest_version: int
 
 
@@ -65,3 +71,47 @@ class FigmaBridgeFeedRead(BaseModel):
         ),
     )
     payload: FigmaPayloadRead | None = None
+
+
+class FigmaCreatedFrame(BaseModel):
+    """Actual frame created inside Figma Desktop by the local plugin."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=255)
+    width: int = Field(gt=0, le=10000)
+    height: int | None = Field(default=None, ge=0, le=50000)
+    node_id: str | None = Field(default=None, max_length=128)
+    sections_created: int = Field(default=0, ge=0)
+    auto_layout_applied: bool = False
+
+
+class FigmaGenerationReportCreate(BaseModel):
+    """Actual generation outcome reported back by the Figma Desktop plugin."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["completed", "partial", "failed"]
+    manifest_version: int | None = Field(default=None, ge=1)
+    file_name: str | None = Field(default=None, max_length=500)
+    page_name: str | None = Field(default=None, max_length=255)
+    page_id: str | None = Field(default=None, max_length=128)
+    frames_created: list[FigmaCreatedFrame] = Field(default_factory=list, max_length=50)
+    sections_created: int = Field(default=0, ge=0)
+    components_created: int = Field(default=0, ge=0)
+    instances_created: int = Field(default=0, ge=0)
+    nodes_created: int = Field(default=0, ge=0)
+    auto_layout_status: Literal["applied", "partial", "unavailable", "not_verified"] = (
+        "not_verified"
+    )
+    duration_ms: int = Field(default=0, ge=0)
+    failed_operations: list[str] = Field(default_factory=list, max_length=50)
+    skipped_operations: list[str] = Field(default_factory=list, max_length=50)
+    warnings: list[str] = Field(default_factory=list, max_length=50)
+    error_message: str | None = Field(default=None, max_length=1000)
+
+
+class FigmaGenerationReportRead(FigmaGenerationReportCreate):
+    project_id: UUID
+    recorded_at: str
+    source: Literal["figma_desktop_plugin"] = "figma_desktop_plugin"

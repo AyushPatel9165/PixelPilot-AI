@@ -108,11 +108,10 @@ def _resolve_reference(reference: str) -> str:
 
 
 def _project_name(reference: str, url: str) -> str:
-    host = (get_hostname(url) or "").lower().removeprefix("www.")
-    base = host.split(":")[0].split(".")[0]
-    base = re.sub(r"[-_]+", " ", base).strip()
-    title = base.title() if base else reference[:60].strip()
-    return (title or "Website project")[:80]
+    from app.services.source_classifier import classify_source
+
+    info = classify_source(url, fallback_reference=reference)
+    return str(info.get("suggested_name") or "Website project")[:80]
 
 
 @router.post(
@@ -143,8 +142,11 @@ def run_agent(
     response: Response,
     session: Session = Depends(get_db),
 ) -> AgentRunRead:
+    from app.services.source_classifier import classify_source
+
     website_url = _resolve_reference(payload.reference)
-    project_name = _project_name(payload.reference, website_url)
+    classification = classify_source(website_url, fallback_reference=payload.reference)
+    project_name = str(classification.get("suggested_name") or "Website project")[:80]
 
     project = project_service.create_project(
         session,
@@ -176,6 +178,10 @@ def run_agent(
         website_url=website_url,
         mode="restricted_live",
         pipeline_run_id=run.id,
+        source_type=classification.get("source_type"),
+        canonical_url=classification.get("canonical_url"),
+        source_identity=classification.get("identity"),
+        source_note=classification.get("note"),
     )
 
 

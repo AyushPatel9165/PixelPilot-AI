@@ -6,17 +6,21 @@ the server: routes return only connection status and file metadata.
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
 import httpx
 
+logger = logging.getLogger(__name__)
+
 FIGMA_API_BASE = "https://api.figma.com"
 TIMEOUT_SECONDS = 15.0
 # Figma file URLs: /design/{key}/{name} or /file/{key}/{name}
 _FILE_KEY_PATTERN = re.compile(
-    r"figma\.com/(?:design|file|proto)/([A-Za-z0-9]+)"
+    r"figma\.com/(?:design|file|proto)/([A-Za-z0-9_-]+)"
 )
+_SAFE_FILE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{6,128}$")
 
 
 class FigmaApiError(Exception):
@@ -28,7 +32,7 @@ class FigmaApiError(Exception):
 
 
 def extract_file_key(url: str) -> str | None:
-    match = _FILE_KEY_PATTERN.search(url)
+    match = _FILE_KEY_PATTERN.search(url or "")
     return match.group(1) if match else None
 
 
@@ -45,10 +49,16 @@ def get_connection(token: str) -> dict[str, Any]:
             timeout=TIMEOUT_SECONDS,
         )
     except httpx.HTTPError as exc:
+        logger.warning("Figma connection check failed: %s", type(exc).__name__)
         raise FigmaApiError(f"Could not reach the Figma API: {exc}") from exc
-    if response.status_code == 403:
-        raise FigmaApiError("Figma rejected the token (403).", status_code=403)
+    if response.status_code in (401, 403):
+        logger.warning("Figma token rejected with status %s", response.status_code)
+        raise FigmaApiError(
+            f"Figma rejected the token ({response.status_code}) — verify FIGMA_API_TOKEN.",
+            status_code=response.status_code,
+        )
     if response.status_code >= 400:
+        logger.warning("Figma connection API returned %s", response.status_code)
         raise FigmaApiError(
             f"Figma API returned {response.status_code}.",
             status_code=response.status_code,
@@ -63,19 +73,23 @@ def get_connection(token: str) -> dict[str, Any]:
 
 def get_file_metadata(token: str, file_key: str) -> dict[str, Any]:
     """GET /v1/files/{key}?depth=1 — name, version, last modified."""
+    cleaned_key = (file_key or "").strip()
+    if not _SAFE_FILE_KEY_RE.match(cleaned_key):
+        raise FigmaApiError("Invalid Figma file key format.", status_code=400)
     try:
         response = httpx.get(
-            f"{FIGMA_API_BASE}/v1/files/{file_key}",
+            f"{FIGMA_API_BASE}/v1/files/{cleaned_key}",
             headers=_headers(token),
             params={"depth": "1"},
             timeout=TIMEOUT_SECONDS,
         )
     except httpx.HTTPError as exc:
+        logger.warning("Figma file verify failed for %s: %s", cleaned_key, type(exc).__name__)
         raise FigmaApiError(f"Could not reach the Figma API: {exc}") from exc
-    if response.status_code == 403:
+    if response.status_code in (401, 403):
         raise FigmaApiError(
-            "Figma denied file access (403) — check token file permissions.",
-            status_code=403,
+            f"Figma denied file access ({response.status_code}) — check token file permissions.",
+            status_code=response.status_code,
         )
     if response.status_code == 404:
         raise FigmaApiError(

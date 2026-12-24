@@ -259,40 +259,52 @@ export function ProjectAnalysisPage() {
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <h2 className="text-sm font-semibold text-foreground">
-                Reference preview
+                Uploaded reference screenshots
               </h2>
               <p className="mt-1 break-words text-xs text-muted">
-                {project.name} · {sourceLabel}
+                {project.name} · User-uploaded references (distinct from website-derived analysis)
               </p>
             </div>
           </div>
           {(() => {
-            const withFile = project.screenshots.find(
-              (screenshot) => screenshot.file_url,
+            const withFiles = project.screenshots.filter(
+              (screenshot) => Boolean(screenshot.file_url),
             )
-            return (
-              <div className="mt-3 overflow-hidden rounded-control border border-border bg-canvas">
-                {withFile?.file_url ? (
-                  <img
-                    src={withFile.file_url}
-                    alt={`Reference screenshot: ${withFile.name}`}
-                    className="aspect-[4/3] w-full object-cover"
-                  />
-                ) : (
+            if (withFiles.length === 0) {
+              return (
+                <div className="mt-3 overflow-hidden rounded-control border border-border bg-canvas">
                   <div className="flex aspect-[4/3] flex-col items-center justify-center gap-2 px-4 text-center">
                     <ImagePlus aria-hidden="true" size={22} className="text-muted" />
                     <p className="text-xs font-medium text-foreground">
                       {project.screenshots.length > 0
-                        ? `${project.screenshots.length} reference record${project.screenshots.length === 1 ? '' : 's'} on file`
-                        : 'No visual reference yet'}
+                        ? `${project.screenshots.length} metadata-only reference record${project.screenshots.length === 1 ? '' : 's'} (no image bytes uploaded)`
+                        : 'No user-uploaded reference screenshots yet'}
                     </p>
                     <p className="text-[11px] leading-4 text-muted">
-                      {project.websiteUrl
-                        ? 'Upload reference screenshots when creating a project to preview them here.'
-                        : 'Add screenshots at create time to preview them here.'}
+                      Upload desktop, tablet, or mobile screenshots when creating a project. No visual comparison scores are fabricated.
                     </p>
                   </div>
-                )}
+                </div>
+              )
+            }
+            return (
+              <div className="mt-3 space-y-2.5">
+                {withFiles.map((screenshot, index) => (
+                  <figure
+                    key={`${screenshot.file_url ?? screenshot.name}-${index}`}
+                    className="overflow-hidden rounded-control border border-border bg-canvas"
+                  >
+                    <img
+                      src={screenshot.file_url ?? undefined}
+                      alt={`User-uploaded reference screenshot: ${screenshot.name}`}
+                      className="aspect-[4/3] w-full object-cover object-top"
+                    />
+                    <figcaption className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11px] text-muted">
+                      <span className="min-w-0 truncate">{screenshot.name}</span>
+                      <span className="shrink-0">{Math.round(screenshot.size / 1024)} KB</span>
+                    </figcaption>
+                  </figure>
+                ))}
               </div>
             )
           })()}
@@ -305,10 +317,14 @@ export function ProjectAnalysisPage() {
                   className="max-w-full truncate rounded-control border border-border bg-canvas px-2 py-1 text-[11px] text-muted"
                 >
                   {screenshot.name}
+                  {screenshot.file_url ? ' · stored' : ' · metadata only'}
                 </li>
               ))}
             </ul>
           )}
+          <p className="mt-3 text-[11px] leading-4 text-muted">
+            Target devices: {project.targetDevices.join(', ')}. Browser-captured viewports (when Playwright is available) appear under Layout &amp; responsive.
+          </p>
         </section>
         <div className="min-w-0">
           <AnalysisSectionGrid result={analysis?.result ?? null} />

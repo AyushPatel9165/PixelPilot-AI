@@ -170,15 +170,21 @@ def build_design_validation(session: Session, project_id: UUID) -> dict:
             if family:
                 found.add(str(family))
         families = sorted(found)
-        detail = (
-            f"{len(typography)} styles across {len(families)} "
-            f"famil(ies): {', '.join(families[:3])}."
-            if families
-            else f"{len(typography)} styles (family names not declared)."
-        )
-        checks.append(_entry(
-            "typography", "Typography extracted", "passed", detail,
-        ))
+        if families:
+            checks.append(_entry(
+                "typography",
+                "Typography extracted",
+                "passed",
+                f"{len(typography)} styles across {len(families)} "
+                f"famil(ies): {', '.join(families[:3])}.",
+            ))
+        else:
+            checks.append(_entry(
+                "typography",
+                "Typography extracted",
+                "warning",
+                f"{len(typography)} style(s) observed, but no font family names were declared.",
+            ))
 
     # ──5. Spacing / radius disclosure (static analysis limits) ──
     if manifest is None:
@@ -263,25 +269,48 @@ def build_design_validation(session: Session, project_id: UUID) -> dict:
                 "frame_dimensions", "Frame dimensions realistic", "passed", detail + ".",
             ))
 
-    # ──8. Payload tokens ──
+    # ──8. Payload tokens (enforce manifest-to-payload typography consistency) ──
     tokens = (payload or {}).get("tokens") or {}
     token_colors = tokens.get("colors") or []
     font = tokens.get("font")
+    font_provenance = tokens.get("font_provenance")
+    manifest_fonts: set[str] = set()
+    for entry in typography:
+        if not isinstance(entry, dict):
+            continue
+        nested = entry.get("typography")
+        fam = (nested or {}).get("font_family") if isinstance(nested, dict) else None
+        fam = fam or entry.get("family") or entry.get("font_family")
+        if fam:
+            manifest_fonts.add(str(fam))
+
     if payload is None:
         checks.append(_entry(
             "payload_tokens", "Payload tokens complete", "failed",
             "No payload to inspect.",
         ))
+    elif font and manifest_fonts and str(font) not in manifest_fonts:
+        checks.append(_entry(
+            "payload_tokens", "Payload tokens complete", "failed",
+            f"Manifest/payload mismatch: payload claims font '{font}' which is "
+            f"not in manifest ({', '.join(sorted(manifest_fonts))}).",
+        ))
+    elif font and not manifest_fonts:
+        checks.append(_entry(
+            "payload_tokens", "Payload tokens complete", "failed",
+            f"Manifest/payload mismatch: payload claims font '{font}' but the "
+            "manifest contains no typography family entries.",
+        ))
     elif len(token_colors) < 3 or not font:
         checks.append(_entry(
             "payload_tokens", "Payload tokens complete", "failed",
             f"{len(token_colors)} token colors, font={'set' if font else 'missing'} "
-            "— need ≥3 colors and a font.",
+            f"(provenance: {font_provenance or 'unavailable'}) — need ≥3 colors and an observed/documented font.",
         ))
     else:
         checks.append(_entry(
             "payload_tokens", "Payload tokens complete", "passed",
-            f"{len(token_colors)} colors · font {font}.",
+            f"{len(token_colors)} colors · font {font} (provenance: {font_provenance or 'observed'}).",
         ))
 
     # ──9. Buttons ──
@@ -310,12 +339,18 @@ def build_design_validation(session: Session, project_id: UUID) -> dict:
             f"{len(buttons)} button(s): {labels}.",
         ))
 
-    # ──10. Code generation ──
+    # ──10. Code generation (and freshness against manifest version) ──
     generation = _latest(session, GenerationRun, project_id)
     if generation is None or generation.status != "completed" or generation.file_count < 1:
         checks.append(_entry(
             "code_generated", "Code generated", "failed",
             "No completed generation run yet.",
+        ))
+    elif manifest_row is not None and generation.manifest_version != manifest_row.version:
+        checks.append(_entry(
+            "code_generated", "Code generated", "warning",
+            f"{generation.file_count} files generated from stale manifest "
+            f"v{generation.manifest_version} (latest is v{manifest_row.version}) — regenerate code.",
         ))
     else:
         checks.append(_entry(
@@ -323,45 +358,84 @@ def build_design_validation(session: Session, project_id: UUID) -> dict:
             f"{generation.file_count} files, manifest v{generation.manifest_version}.",
         ))
 
-    # ──11. QA validation ──
+    # ──11. QA validation (separate scope from delivery checklist) ──
     qa = _latest(session, QARun, project_id)
+    qa_summary: dict | None = None
     if qa is None or qa.status != "completed":
         checks.append(_entry(
             "qa_validation", "QA validation passed", "failed",
             "No completed QA run yet.",
         ))
-    elif qa.failed_count > 0:
-        checks.append(_entry(
-            "qa_validation", "QA validation passed", "failed",
-            f"{qa.failed_count} of {len(qa.checks)} checks failed.",
-        ))
-    elif qa.passed_count < 1:
-        checks.append(_entry(
-            "qa_validation", "QA validation passed", "failed",
-            "QA completed with no passing checks recorded.",
-        ))
     else:
-        checks.append(_entry(
-            "qa_validation", "QA validation passed", "passed",
-            f"{qa.passed_count}/{len(qa.checks)} checks passed"
-            + (f", auto-fix attempts {qa.fix_attempts}." if qa.fix_attempts
-               else "."),
-        ))
+        qa_total = len(qa.checks or [])
+        qa_summary = {
+            "scope": "qa",
+            "passed": qa.passed_count,
+            "failed": qa.failed_count,
+            "skipped": qa.skipped_count,
+            "total": qa_total,
+            "fix_attempts": qa.fix_attempts,
+        }
+        if qa.failed_count > 0:
+            checks.append(_entry(
+                "qa_validation", "QA validation passed", "failed",
+                f"{qa.failed_count} of {qa_total} QA checks failed.",
+            ))
+        elif qa.passed_count < 1:
+            checks.append(_entry(
+                "qa_validation", "QA validation passed", "failed",
+                "QA completed with no passing checks recorded.",
+            ))
+        elif qa.skipped_count > 0:
+            checks.append(_entry(
+                "qa_validation", "QA validation passed", "passed",
+                f"{qa.passed_count}/{qa_total} QA checks passed "
+                f"({qa.skipped_count} skipped — not counted as passed)"
+                + (f", auto-fix attempts {qa.fix_attempts}." if qa.fix_attempts else "."),
+            ))
+        else:
+            checks.append(_entry(
+                "qa_validation", "QA validation passed", "passed",
+                f"{qa.passed_count}/{qa_total} QA checks passed"
+                + (f", auto-fix attempts {qa.fix_attempts}." if qa.fix_attempts else "."),
+            ))
+
+    from app.services.source_classifier import classify_source
+
+    source_classification = classify_source(
+        project.source_url or "", fallback_reference=project.name
+    )
 
     passed = sum(1 for c in checks if c["status"] == "passed")
     warning = sum(1 for c in checks if c["status"] == "warning")
     failed = sum(1 for c in checks if c["status"] == "failed")
+    skipped = sum(1 for c in checks if c["status"] == "skipped")
+    unverified = sum(1 for c in checks if c["status"] == "unverified")
+
+    # Authoritative delivery status: failed overrides warnings; warnings prevent
+    # an unqualified "passed" status.
+    if failed > 0:
+        final_status = "failed"
+    elif warning > 0:
+        final_status = "completed_with_warnings"
+    else:
+        final_status = "passed"
 
     return {
         "schema": "pixelpilot.design-validation/1",
         "project_id": str(project_id),
         "project_name": project.name,
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "status": "passed" if failed == 0 else "failed",
+        "status": final_status,
+        "scope": "delivery",
+        "source_classification": source_classification,
+        "qa_summary": qa_summary,
         "summary": {
             "passed": passed,
             "warning": warning,
             "failed": failed,
+            "skipped": skipped,
+            "unverified": unverified,
             "total": len(checks),
         },
         "checks": checks,
@@ -370,13 +444,24 @@ def build_design_validation(session: Session, project_id: UUID) -> dict:
 
 def render_validation_markdown(report: dict) -> str:
     """Well-formatted Markdown rendering of a validation report."""
-    icon = {"passed": "✅", "warning": "⚠️", "failed": "❌"}
+    icon = {
+        "passed": "✅",
+        "warning": "⚠️",
+        "failed": "❌",
+        "skipped": "⏭️",
+        "unverified": "❔",
+    }
+    status_label = {
+        "passed": "PASSED",
+        "completed_with_warnings": "COMPLETED WITH WARNINGS",
+        "failed": "FAILED",
+    }.get(report["status"], report["status"].upper())
     lines = [
         "# PixelPilot Design Validation",
         "",
         f"- **Project:** {report['project_name']}",
         f"- **Generated:** {report['generated_at']}",
-        f"- **Status:** {'PASSED' if report['status'] == 'passed' else 'FAILED'}",
+        f"- **Delivery Status:** {status_label}",
         "",
         "| # | Check | Status | Detail |",
         "|---|-------|--------|--------|",
@@ -385,13 +470,14 @@ def render_validation_markdown(report: dict) -> str:
         detail = check["detail"].replace("|", "\\|")
         lines.append(
             f"| {index} | {check['label']} | "
-            f"{icon[check['status']]} {check['status']} | {detail} |"
+            f"{icon.get(check['status'], '•')} {check['status']} | {detail} |"
         )
     summary = report["summary"]
     lines += [
         "",
         f"**Summary:** {summary['passed']} passed · "
-        f"{summary['warning']} warning(s) · {summary['failed']} failed "
+        f"{summary['warning']} warning(s) · {summary['failed']} failed · "
+        f"{summary.get('skipped', 0)} skipped · {summary.get('unverified', 0)} unverified "
         f"of {summary['total']} checks.",
         "",
     ]

@@ -169,10 +169,15 @@ def build_manifest(project: Project, analysis: Any) -> DesignManifestSchema:
     color_observations = _value(result.get("colors")) or []
     observed_colors: list[tuple[str, str, int]] = []
     for sample in color_observations:
+        if sample.get("is_transparent") is True:
+            continue
+        raw_norm = str(sample.get("normalized_value") or "").strip().lower()
+        if raw_norm in ("rgba(0, 0, 0, 0)", "transparent"):
+            continue
         value = _value(sample.get("value"))
         prop = _value(sample.get("css_property")) or "unknown"
         usage = _value(sample.get("usage_count")) or 0
-        if isinstance(value, str) and value.strip():
+        if isinstance(value, str) and value.strip() and value.strip().lower() != "transparent":
             observed_colors.append((value.strip(), str(prop), int(usage)))
     observed_colors.sort(key=lambda item: item[2], reverse=True)
 
@@ -487,6 +492,17 @@ def build_manifest(project: Project, analysis: Any) -> DesignManifestSchema:
     # -- assemble -------------------------------------------------------
     final_url = _value(source_block.get("final_url"))
     mode = result.get("mode", "fixture")
+    from app.services.source_classifier import classify_source
+
+    missing_fields = list(_MISSING_FIELDS)
+    if not families:
+        missing_fields.append("typography_font_family")
+        warnings.append(
+            "No non-generic font family could be observed in accessible CSS; "
+            "no font name was fabricated."
+        )
+    source_meta = classify_source(str(final_url or ""), fallback_reference=project.name)
+
     payload: dict[str, Any] = {
         "schema_version": "1.0",
         "source": {
@@ -495,7 +511,11 @@ def build_manifest(project: Project, analysis: Any) -> DesignManifestSchema:
             "name": str(title)[:255],
             "source_url": _safe_source_url(final_url),
             "provider": GENERATOR_TOOL,
-            "native_metadata": {"mode": mode},
+            "native_metadata": {
+                "mode": mode,
+                "source_type": source_meta["source_type"],
+                "source_identity": source_meta["identity"],
+            },
             "provenance": _observed(),
         },
         "project_id": None,
@@ -505,7 +525,7 @@ def build_manifest(project: Project, analysis: Any) -> DesignManifestSchema:
             "tool": GENERATOR_TOOL,
             "partial": True,
             "read_calls_used": None,
-            "missing_fields": list(_MISSING_FIELDS),
+            "missing_fields": missing_fields,
             "warnings": warnings[:100],
         },
         "pages": [
@@ -529,7 +549,7 @@ def build_manifest(project: Project, analysis: Any) -> DesignManifestSchema:
         },
         "assets": assets,
         "warnings": warnings[:100],
-        "missing_fields": list(_MISSING_FIELDS),
+        "missing_fields": missing_fields,
     }
     return DesignManifestSchema.model_validate(payload)
 

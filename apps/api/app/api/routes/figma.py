@@ -1,18 +1,22 @@
 """Figma connection endpoints: token status and file verification (Screen 5)."""
 
+import json
+import logging
+from datetime import datetime, timezone
+from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.exceptions import (
+    DesignManifestNotFoundError,
     FigmaSourceNotLinkedError,
     FigmaTokenNotConfiguredError,
     ProjectNotFoundError,
 )
-from app.core.exceptions import DesignManifestNotFoundError
 from app.db.database import get_db
 from app.models.design_manifest import DesignManifest
 from app.models.project import Project
@@ -20,12 +24,17 @@ from app.schemas.common import ErrorResponse
 from app.schemas.figma import (
     FigmaBridgeFeedRead,
     FigmaConnectionRead,
+    FigmaGenerationReportCreate,
+    FigmaGenerationReportRead,
     FigmaPayloadRead,
     FigmaVerifyRead,
 )
 from app.services import figma_service
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
+
+FIGMA_REPORT_DIR = Path(__file__).resolve().parents[3] / "data" / "figma_reports"
 
 CONNECTION_RESPONSES = {
     502: {"model": ErrorResponse, "description": "Figma API unreachable or rejected the token"},
@@ -49,6 +58,17 @@ def _token(settings: Settings) -> str:
     return token
 
 
+def _report_path(project_id: UUID) -> Path:
+    base = FIGMA_REPORT_DIR.resolve(strict=False)
+    target = (base / f"{project_id}.json").resolve(strict=False)
+    if not target.is_relative_to(base):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid project identifier.",
+        )
+    return target
+
+
 @router.get(
     "/figma/connection",
     response_model=FigmaConnectionRead,
@@ -66,12 +86,20 @@ def get_figma_connection(
 ) -> FigmaConnectionRead:
     raw = (settings.figma_api_token or "").strip()
     if not raw:
-        return FigmaConnectionRead(configured=False, handle=None, email=None)
+        return FigmaConnectionRead(
+            configured=False,
+            handle=None,
+            email=None,
+            status="not_configured",
+            message="FIGMA_API_TOKEN is not set in apps/api/.env. Local plugin import still works without it.",
+        )
     identity = figma_service.get_connection(raw)
     return FigmaConnectionRead(
         configured=True,
         handle=identity.get("handle"),
         email=identity.get("email"),
+        status="connected",
+        message="Connected to Figma REST API.",
     )
 
 
@@ -205,3 +233,69 @@ def get_figma_bridge_feed(
         validation=validation,
         payload=payload,
     )
+
+
+@router.post(
+    "/projects/{project_id}/figma/report",
+    response_model=FigmaGenerationReportRead,
+    status_code=status.HTTP_201_CREATED,
+    responses={404: {"model": ErrorResponse, "description": "Project not found"}},
+    summary="Record an actual Figma Desktop plugin generation report",
+    description=(
+        "Stores the actual generation outcome reported by the local Figma Desktop "
+        "plugin (created page, frames, component/node counts, Auto Layout status, "
+        "errors, skipped items, measured duration). Never fabricates results."
+    ),
+)
+def save_figma_report(
+    project_id: UUID,
+    report: FigmaGenerationReportCreate,
+    session: Session = Depends(get_db),
+) -> FigmaGenerationReportRead:
+    project = session.get(Project, project_id)
+    if project is None:
+        raise ProjectNotFoundError(project_id)
+
+    record = FigmaGenerationReportRead(
+        **report.model_dump(),
+        project_id=project_id,
+        recorded_at=datetime.now(timezone.utc).isoformat(),
+    )
+    target = _report_path(project_id)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(record.model_dump_json(indent=2), encoding="utf-8")
+    logger.info(
+        "Recorded Figma plugin report project=%s status=%s frames=%d components=%d duration_ms=%d",
+        project_id,
+        record.status,
+        len(record.frames_created),
+        record.components_created,
+        record.duration_ms,
+    )
+    return record
+
+
+@router.get(
+    "/projects/{project_id}/figma/report",
+    response_model=FigmaGenerationReportRead | None,
+    responses={404: {"model": ErrorResponse, "description": "Project not found"}},
+    summary="Get the latest actual Figma Desktop plugin generation report",
+)
+def get_figma_report(
+    project_id: UUID,
+    session: Session = Depends(get_db),
+) -> FigmaGenerationReportRead | None:
+    project = session.get(Project, project_id)
+    if project is None:
+        raise ProjectNotFoundError(project_id)
+
+    target = _report_path(project_id)
+    if not target.is_file():
+        return None
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+        return FigmaGenerationReportRead.model_validate(raw)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Failed to read Figma report for %s: %s", project_id, exc)
+        return None
+

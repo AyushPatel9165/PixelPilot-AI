@@ -47,6 +47,33 @@ export function isValidFigmaUrl(value: string) {
   }
 }
 
+export function extractFigmaFileKey(value: string): string | null {
+  if (!isValidFigmaUrl(value)) return null
+  const url = new URL(value)
+  const parts = url.pathname.split('/').filter(Boolean)
+  return parts[1] ?? null
+}
+
+export function extractFigmaNodeId(value: string): string | null {
+  try {
+    const url = new URL(value)
+    const raw = url.searchParams.get('node-id')
+    if (!raw) return null
+    const normalized = raw.includes(':') ? raw.trim() : raw.trim().replace('-', ':')
+    return isValidFigmaNodeId(normalized) ? normalized : null
+  } catch {
+    return null
+  }
+}
+
+export function isValidFigmaNodeId(value: string): boolean {
+  const cleaned = value.trim()
+  if (!cleaned) return true
+  if (cleaned.length > 128) return false
+  const normalized = cleaned.includes(':') ? cleaned : cleaned.replace('-', ':')
+  return normalized.split(':').every((part) => part.length > 0 && /^\d+$/.test(part))
+}
+
 export function validateScreenshotFile(file: File): string | undefined {
   if (!supportedImageTypes.has(file.type.toLowerCase())) {
     return 'Use a PNG, JPG, WebP, or SVG image.'

@@ -1,122 +1,262 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
-import { updateProject } from '../api/projects'
-import { getFigmaConnection, verifyFigmaFile, type ApiFigmaConnection, type ApiFigmaVerifyResult } from '../api/figma'
-import { toApiError } from '../api/client'
-import { isValidFigmaUrl } from '../utils/projectValidation'
-import { toProjectWorkspace } from '../utils/projectApiAdapter'
-import { FramePreview } from '../components/figma/FramePreview'
-import { GenerationConfiguration } from '../components/figma/GenerationConfiguration'
-import { GenerationControls } from '../components/figma/GenerationControls'
-import { GenerationOutput } from '../components/figma/GenerationOutput'
-import { GenerationWorkflow } from '../components/figma/GenerationWorkflow'
-import { ValidationSummary } from '../components/figma/ValidationSummary'
-import { FigmaPayloadPanels } from '../components/figma/FigmaPayloadPanels'
-import { ProjectSummaryCard } from '../components/analysis/ProjectSummaryCard'
-import { CheckCircle2, Copy, Link2, Plug, RefreshCw, Unplug } from 'lucide-react'
 import {
-  createInitialGenerationConfiguration,
-  createInitialGenerationWorkflow,
-  generationStageDefinitions,
-  GENERATION_STAGE_DURATION_MS,
-} from '../data/figmaGenerationDemo'
+  AlertTriangle,
+  CheckCircle2,
+  Circle,
+  Copy,
+  Link2,
+  Plug,
+  RefreshCw,
+  ShieldCheck,
+  Unplug,
+} from 'lucide-react'
+import { listAnalyses } from '../api/analyses'
+import { toApiError } from '../api/client'
+import {
+  getBackendPayloadUrl,
+  getFigmaConnection,
+  getFigmaPayload,
+  getFigmaReport,
+  verifyFigmaFile,
+  type ApiFigmaConnection,
+  type ApiFigmaGenerationReport,
+  type ApiFigmaPayload,
+  type ApiFigmaVerifyResult,
+  type FigmaConnectionStatusKind,
+} from '../api/figma'
+import { getProject, updateProject } from '../api/projects'
+import { FigmaPayloadPanels } from '../components/figma/FigmaPayloadPanels'
 import type { ProjectWorkspace } from '../types/project'
-import type {
-  GenerationConfigurationState,
-  GenerationStageState,
-  GenerationWorkflowState,
-} from '../types/figmaGeneration'
+import { toProjectWorkspace } from '../utils/projectApiAdapter'
+import {
+  extractFigmaFileKey,
+  extractFigmaNodeId,
+  isValidFigmaNodeId,
+  isValidFigmaUrl,
+} from '../utils/projectValidation'
 
-interface ConfigurationState {
-  projectId: string
-  value: GenerationConfigurationState
-}
-
-function getConfigurationIssues(configuration: GenerationConfigurationState) {
-  const issues: string[] = []
-  if (configuration.frames.length === 0) {
-    issues.push('Select at least one frame size.')
+function deriveConnectionStatus(
+  connection: ApiFigmaConnection | null,
+  error: string | null,
+): FigmaConnectionStatusKind {
+  if (error) {
+    if (/\b(401|403)\b|rejected|invalid/i.test(error)) {
+      return 'invalid_token'
+    }
+    return 'unreachable'
   }
-  if (configuration.themes.length === 0) {
-    issues.push('Select at least one theme.')
-  }
-  if (configuration.pages.length === 0) {
-    issues.push('Select at least one demo page template.')
-  }
-  return issues
-}
-
-function createRunningStages(): GenerationStageState[] {
-  return generationStageDefinitions.map((stage, index) => ({
-    ...stage,
-    status: index === 0 ? 'running' : 'not-started',
-  }))
+  if (!connection) return 'not_configured'
+  if (connection.status) return connection.status
+  return connection.configured ? 'connected' : 'not_configured'
 }
 
 export function ProjectFigmaPage() {
-  const project = useOutletContext<ProjectWorkspace>()
-  const [configurationState, setConfigurationState] = useState<ConfigurationState>(() => ({
-    projectId: project.id,
-    value: createInitialGenerationConfiguration(project),
-  }))
-  const [workflow, setWorkflow] = useState<GenerationWorkflowState>(() =>
-    createInitialGenerationWorkflow(project.id),
-  )
-  const [controlFeedback, setControlFeedback] = useState('')
-  const [controlError, setControlError] = useState('')
-  const [figmaUrl, setFigmaUrl] = useState(project.figmaFileUrl ?? '')
-  const [figmaNodeId, setFigmaNodeId] = useState(project.figmaNodeId ?? '')
-  const [figmaPageName, setFigmaPageName] = useState(project.figmaPageName ?? '')
-  const [figmaVersion, setFigmaVersion] = useState(project.figmaVersion ?? '')
-  const [figmaConnectionStatus, setFigmaConnectionStatus] = useState(
-    project.figmaConnectionStatus,
-  )
+  const outletProject = useOutletContext<ProjectWorkspace>()
+  const [project, setProject] = useState<ProjectWorkspace>(outletProject)
+
+  // Section A: REST API connection
   const [apiConnection, setApiConnection] = useState<ApiFigmaConnection | null>(null)
   const [connectionLoading, setConnectionLoading] = useState(true)
-  const [connectionError, setConnectionError] = useState('')
+  const [connectionError, setConnectionError] = useState<string | null>(null)
+
+  // Section B: Destination Figma file
+  const [figmaUrl, setFigmaUrl] = useState(outletProject.figmaFileUrl ?? '')
+  const [figmaNodeId, setFigmaNodeId] = useState(outletProject.figmaNodeId ?? '')
+  const [figmaPageName, setFigmaPageName] = useState(outletProject.figmaPageName ?? '')
+  const [figmaVersion, setFigmaVersion] = useState(outletProject.figmaVersion ?? '')
+  const [saveBusy, setSaveBusy] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [saveFeedback, setSaveFeedback] = useState<string | null>(null)
   const [verifyResult, setVerifyResult] = useState<ApiFigmaVerifyResult | null>(null)
   const [verifyBusy, setVerifyBusy] = useState(false)
-  const [verifyError, setVerifyError] = useState('')
-  const [copied, setCopied] = useState(false)
-  const payloadUrl = `${window.location.origin.replace(/:\/\d+$/, ':8000')}/api/v1/projects/${project.id}/figma/payload`
-  const copyPayloadUrl = async () => {
+  const [verifyError, setVerifyError] = useState<string | null>(null)
+
+  // Section C/D: Analysis, manifest payload readiness
+  const [hasCompletedAnalysis, setHasCompletedAnalysis] = useState<boolean | null>(null)
+  const [payload, setPayload] = useState<ApiFigmaPayload | null>(null)
+  const [payloadLoading, setPayloadLoading] = useState(true)
+  const [payloadError, setPayloadError] = useState<string | null>(null)
+
+  // Section F: Actual Figma Desktop plugin report
+  const [report, setReport] = useState<ApiFigmaGenerationReport | null>(null)
+  const [reportLoading, setReportLoading] = useState(true)
+  const [reportError, setReportError] = useState<string | null>(null)
+
+  // Clipboard helpers
+  const [copiedKey, setCopiedKey] = useState<'project' | 'payload' | null>(null)
+
+  const payloadUrl = getBackendPayloadUrl(project.id)
+
+  const copyText = async (key: 'project' | 'payload', value: string) => {
     try {
-      await navigator.clipboard.writeText(payloadUrl)
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1600)
+      await navigator.clipboard.writeText(value)
+      setCopiedKey(key)
+      window.setTimeout(() => setCopiedKey(null), 1600)
     } catch {
-      /* clipboard denied — the input is selectable */
+      /* clipboard denied — selectable inputs remain available */
     }
   }
+
+  // Sync local state when switching projects
+  useEffect(() => {
+    setProject(outletProject)
+    setFigmaUrl(outletProject.figmaFileUrl ?? '')
+    setFigmaNodeId(outletProject.figmaNodeId ?? '')
+    setFigmaPageName(outletProject.figmaPageName ?? '')
+    setFigmaVersion(outletProject.figmaVersion ?? '')
+    setSaveError(null)
+    setSaveFeedback(null)
+    setVerifyResult(null)
+    setVerifyError(null)
+  }, [outletProject])
 
   const loadConnection = useCallback(async () => {
     setConnectionLoading(true)
     try {
       const status = await getFigmaConnection()
       setApiConnection(status)
-      setConnectionError('')
+      setConnectionError(null)
     } catch (error) {
+      setApiConnection(null)
       setConnectionError(toApiError(error).message)
     } finally {
       setConnectionLoading(false)
     }
   }, [])
 
+  const loadReadiness = useCallback(async () => {
+    setPayloadLoading(true)
+    setPayloadError(null)
+    try {
+      const [analysesRes, payloadRes] = await Promise.all([
+        listAnalyses(project.id, 1, 20).catch(() => null),
+        getFigmaPayload(project.id),
+      ])
+      if (analysesRes) {
+        setHasCompletedAnalysis(analysesRes.items.some((a) => a.status === 'completed'))
+      } else {
+        setHasCompletedAnalysis(null)
+      }
+      setPayload(payloadRes)
+    } catch (error) {
+      setPayload(null)
+      setPayloadError(toApiError(error).message)
+    } finally {
+      setPayloadLoading(false)
+    }
+  }, [project.id])
+
+  const loadReport = useCallback(async () => {
+    setReportLoading(true)
+    setReportError(null)
+    try {
+      const latest = await getFigmaReport(project.id)
+      setReport(latest)
+    } catch (error) {
+      setReport(null)
+      setReportError(toApiError(error).message)
+    } finally {
+      setReportLoading(false)
+    }
+  }, [project.id])
+
+  const refreshProjectFromApi = useCallback(async () => {
+    const fresh = await getProject(project.id)
+    const mapped = toProjectWorkspace(fresh)
+    setProject(mapped)
+    setFigmaUrl(mapped.figmaFileUrl ?? '')
+    setFigmaNodeId(mapped.figmaNodeId ?? '')
+    setFigmaPageName(mapped.figmaPageName ?? '')
+    setFigmaVersion(mapped.figmaVersion ?? '')
+  }, [project.id])
+
   useEffect(() => {
     void loadConnection()
   }, [loadConnection])
 
+  useEffect(() => {
+    void loadReadiness()
+    void loadReport()
+  }, [loadReadiness, loadReport])
+
+  const connectionStatus = deriveConnectionStatus(apiConnection, connectionError)
+  const extractedKey = figmaUrl.trim() ? extractFigmaFileKey(figmaUrl.trim()) : null
+  const derivedNodeFromUrl = figmaUrl.trim() ? extractFigmaNodeId(figmaUrl.trim()) : null
+
+  async function handleSaveSource() {
+    if (saveBusy) return
+    const cleanedUrl = figmaUrl.trim()
+    const cleanedNodeId = figmaNodeId.trim()
+    const cleanedPageName = figmaPageName.trim()
+    const cleanedVersion = figmaVersion.trim()
+
+    if (cleanedUrl && !isValidFigmaUrl(cleanedUrl)) {
+      setSaveError(
+        'Enter a valid Figma file URL such as https://www.figma.com/design/<file-key>/<file-name>.',
+      )
+      setSaveFeedback(null)
+      return
+    }
+    if (cleanedNodeId && !isValidFigmaNodeId(cleanedNodeId)) {
+      setSaveError('Node ID must use numeric format such as 0:1 or 0-1.')
+      setSaveFeedback(null)
+      return
+    }
+    if (!cleanedUrl && (cleanedNodeId || cleanedPageName)) {
+      setSaveError('Provide a destination Figma file URL before saving a node ID or page name.')
+      setSaveFeedback(null)
+      return
+    }
+    if (cleanedVersion.length > 128) {
+      setSaveError('File version must be 128 characters or fewer.')
+      setSaveFeedback(null)
+      return
+    }
+
+    setSaveBusy(true)
+    setSaveError(null)
+    setSaveFeedback(null)
+    setVerifyResult(null)
+    setVerifyError(null)
+
+    const effectiveNodeId = cleanedNodeId
+      ? cleanedNodeId.includes(':')
+        ? cleanedNodeId
+        : cleanedNodeId.replace('-', ':')
+      : derivedNodeFromUrl
+
+    try {
+      await updateProject(project.id, {
+        figma_file_url: cleanedUrl || null,
+        figma_file_key: cleanedUrl ? extractFigmaFileKey(cleanedUrl) : null,
+        figma_node_id: effectiveNodeId || null,
+        figma_page_name: cleanedPageName || null,
+        figma_version: cleanedVersion || null,
+        figma_connection_status: cleanedUrl ? 'pending' : 'not_requested',
+      })
+      await refreshProjectFromApi()
+      setSaveFeedback(
+        cleanedUrl
+          ? 'Destination Figma source saved. Verify it live if FIGMA_API_TOKEN is configured, or run the local plugin.'
+          : 'Destination Figma source cleared. Other project sources were preserved.',
+      )
+    } catch (error) {
+      setSaveError(toApiError(error).message)
+    } finally {
+      setSaveBusy(false)
+    }
+  }
+
   async function handleVerifyFile() {
+    if (verifyBusy) return
     setVerifyBusy(true)
-    setVerifyError('')
+    setVerifyError(null)
     setVerifyResult(null)
     try {
       const result = await verifyFigmaFile(project.id)
       setVerifyResult(result)
-      setFigmaConnectionStatus('connected')
-      if (result.version) {
-        setFigmaVersion(result.version)
-      }
+      await refreshProjectFromApi()
     } catch (error) {
       setVerifyError(toApiError(error).message)
     } finally {
@@ -124,208 +264,40 @@ export function ProjectFigmaPage() {
     }
   }
 
-  const configuration = configurationState.projectId === project.id
-    ? configurationState.value
-    : createInitialGenerationConfiguration(project)
-  const currentWorkflow = workflow.projectId === project.id
-    ? workflow
-    : createInitialGenerationWorkflow(project.id)
-  const configurationIssues = getConfigurationIssues(configuration)
-
-  useEffect(() => {
-    if (currentWorkflow.status !== 'running') {
-      return
-    }
-
-    const timer = window.setTimeout(() => {
-      setWorkflow((current) => {
-        if (current.projectId !== project.id || current.status !== 'running') {
-          return current
-        }
-
-        const activeIndex = current.stages.findIndex((stage) => stage.status === 'running')
-        if (activeIndex < 0) {
-          return {
-            ...current,
-            status: 'completed',
-            durationMs: current.startedAt === null ? 0 : Date.now() - current.startedAt,
-          }
-        }
-
-        const activeStage = current.stages[activeIndex]
-        if (
-          current.simulateValidationFailure &&
-          activeStage.id === 'validate-design'
-        ) {
-          return {
-            ...current,
-            status: 'failed',
-            durationMs: current.startedAt === null ? 0 : Date.now() - current.startedAt,
-            stages: current.stages.map((stage, index) => (
-              index === activeIndex ? { ...stage, status: 'failed' } : stage
-            )),
-          }
-        }
-
-        const stages = current.stages.map((stage, index) => {
-          if (index === activeIndex) {
-            return { ...stage, status: 'completed' as const }
-          }
-          if (index === activeIndex + 1) {
-            return { ...stage, status: 'running' as const }
-          }
-          return stage
-        })
-
-        if (activeIndex === current.stages.length - 1) {
-          return {
-            ...current,
-            status: 'completed',
-            durationMs: current.startedAt === null ? 0 : Date.now() - current.startedAt,
-            stages,
-          }
-        }
-
-        return { ...current, stages }
-      })
-    }, GENERATION_STAGE_DURATION_MS)
-
-    return () => window.clearTimeout(timer)
-  }, [currentWorkflow.stages, currentWorkflow.status, project.id])
-
-  useEffect(() => {
-    setFigmaUrl(project.figmaFileUrl ?? '')
-    setFigmaNodeId(project.figmaNodeId ?? '')
-    setFigmaPageName(project.figmaPageName ?? '')
-    setFigmaVersion(project.figmaVersion ?? '')
-    setFigmaConnectionStatus(project.figmaConnectionStatus)
-  }, [
-    project.id,
-    project.figmaFileUrl,
-    project.figmaNodeId,
-    project.figmaPageName,
-    project.figmaVersion,
-    project.figmaConnectionStatus,
-  ])
-
-  function updateConfiguration(next: GenerationConfigurationState) {
-    setConfigurationState({ projectId: project.id, value: next })
-    setControlError('')
-    setControlFeedback('')
-    setWorkflow((current) => (
-      current.projectId === project.id && current.status !== 'running'
-        ? createInitialGenerationWorkflow(project.id)
-        : current
-    ))
-  }
-
-  async function saveFigmaSource() {
-    const cleanedUrl = figmaUrl.trim()
-    if (cleanedUrl && !isValidFigmaUrl(cleanedUrl)) {
-      setControlError(
-        'Enter a valid Figma design URL such as https://www.figma.com/design/<file-key>/...',
-      )
-      return
-    }
-
-    try {
-      const updated = await updateProject(project.id, {
-        figma_file_url: cleanedUrl || null,
-        figma_file_key: cleanedUrl ? undefined : null,
-        figma_node_id: figmaNodeId.trim()
-          ? figmaNodeId.trim().replace('-', ':')
-          : null,
-        figma_page_name: figmaPageName.trim() || null,
-        figma_version: figmaVersion.trim() || null,
-        figma_connection_status: cleanedUrl ? 'pending' : 'not_requested',
-      })
-      const savedProject = toProjectWorkspace(updated)
-      setFigmaUrl(savedProject.figmaFileUrl ?? '')
-      setFigmaNodeId(savedProject.figmaNodeId ?? '')
-      setFigmaPageName(savedProject.figmaPageName ?? '')
-      setFigmaVersion(savedProject.figmaVersion ?? '')
-      setFigmaConnectionStatus(savedProject.figmaConnectionStatus)
-      setControlError('')
-      setControlFeedback(
-        cleanedUrl
-          ? 'Figma source saved. Live MCP metadata verification is pending.'
-          : 'Figma source removed. Existing website or screenshot source fields were preserved.',
-      )
-    } catch (error) {
-      setControlError(toApiError(error).message)
-      setControlFeedback('')
-    }
-  }
-
-  function startGeneration() {
-    if (configurationIssues.length > 0) {
-      setControlError(configurationIssues.join(' '))
-      return
-    }
-
-    setWorkflow({
-      projectId: project.id,
-      status: 'running',
-      stages: createRunningStages(),
-      simulateValidationFailure: configuration.simulateValidationFailure,
-      startedAt: Date.now(),
-      durationMs: null,
-    })
-    setControlError('')
-    setControlFeedback('Workflow preview started. Build the real file with the PixelPilot Import plugin — steps are on this page.')
-  }
-
-  function cancelGeneration() {
-    setWorkflow((current) => {
-      if (current.projectId !== project.id || current.status !== 'running') {
-        return current
-      }
-
-      return {
-        ...current,
-        status: 'cancelled',
-        stages: current.stages.map((stage) => (
-          stage.status === 'running' ? { ...stage, status: 'not-started' } : stage
-        )),
-        durationMs: current.startedAt === null ? 0 : Date.now() - current.startedAt,
-      }
-    })
-    setControlError('')
-    setControlFeedback('Demo generation cancelled. No Figma file or design output was created.')
-  }
-
-  function retryFailedGeneration() {
-    const failedIndex = currentWorkflow.stages.findIndex((stage) => stage.status === 'failed')
-    if (currentWorkflow.status !== 'failed' || failedIndex < 0) {
-      setControlError('There is no failed demo stage to retry.')
-      return
-    }
-
-    setWorkflow({
-      ...currentWorkflow,
-      status: 'running',
-      simulateValidationFailure: false,
-      startedAt: Date.now(),
-      durationMs: null,
-      stages: currentWorkflow.stages.map((stage, index) => {
-        if (index === failedIndex) {
-          return { ...stage, status: 'running' }
-        }
-        if (index > failedIndex) {
-          return { ...stage, status: 'not-started' }
-        }
-        return stage
-      }),
-    })
-    setControlError('')
-    setControlFeedback('Retry started from the failed stage. Failure injection is disabled for this retry preview.')
-  }
-
-  function resetDemoWorkflow() {
-    setWorkflow(createInitialGenerationWorkflow(project.id))
-    setControlError('')
-    setControlFeedback('Demo workflow reset. Your frame and theme selections were preserved.')
-  }
+  const readinessItems = [
+    { label: 'Project selected', ready: Boolean(project.id), detail: project.name },
+    {
+      label: 'Website analysis available',
+      ready: hasCompletedAnalysis === true,
+      detail:
+        hasCompletedAnalysis === true
+          ? 'Completed analysis found'
+          : hasCompletedAnalysis === false
+            ? 'Run Website Analysis first'
+            : 'Status unavailable',
+    },
+    {
+      label: 'Design manifest available',
+      ready: payload !== null,
+      detail: payload ? `Manifest v${payload.manifest_version}` : 'No manifest generated yet',
+    },
+    {
+      label: 'Payload endpoint ready',
+      ready: payload !== null && !payloadError,
+      detail: payloadError
+        ? payloadError
+        : payload
+          ? `Ready (${payload.frames.length} planned frames)`
+          : 'Waiting for design manifest',
+    },
+    {
+      label: 'Destination Figma source saved',
+      ready: Boolean(project.figmaFileUrl && project.figmaFileKey),
+      detail: project.figmaFileKey
+        ? `File key: ${project.figmaFileKey}`
+        : 'Optional for local plugin; supply your own destination file URL',
+    },
+  ]
 
   return (
     <div className="space-y-5">
@@ -337,10 +309,11 @@ export function ProjectFigmaPage() {
           Figma Generation Workspace
         </h1>
         <p className="mt-2 max-w-3xl text-sm leading-6 text-muted">
-          Inspect editable design output and responsive frames.
+          Create real, editable native Figma nodes from your project manifest using the local Figma Desktop plugin. No simulated progress or fake generation results are displayed here.
         </p>
       </header>
 
+      {/* A. Figma Connection */}
       <section
         aria-labelledby="figma-connection-heading"
         className="rounded-card border border-border bg-surface p-4 shadow-card sm:p-5"
@@ -352,11 +325,10 @@ export function ProjectFigmaPage() {
             </span>
             <div>
               <h2 id="figma-connection-heading" className="text-base font-semibold text-foreground">
-                Figma API connection
+                A. Figma Connection
               </h2>
               <p className="mt-1 text-xs leading-5 text-muted">
-                Server-side token (FIGMA_API_TOKEN) verified against the Figma
-                API. The token never reaches this page.
+                Read-only REST API verification via server-side <code className="font-mono text-foreground">FIGMA_API_TOKEN</code>. The token never leaves the backend and is <strong>not required</strong> for local Figma Desktop plugin generation.
               </p>
             </div>
           </div>
@@ -366,10 +338,20 @@ export function ProjectFigmaPage() {
                 <RefreshCw aria-hidden="true" size={11} className="animate-spin" />
                 CHECKING
               </span>
-            ) : apiConnection?.configured ? (
+            ) : connectionStatus === 'connected' ? (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-green-300 bg-green-50 px-2.5 py-1 text-[10px] font-bold tracking-wide text-green-900 dark:border-green-900 dark:bg-green-950/40 dark:text-green-200">
                 <CheckCircle2 aria-hidden="true" size={11} />
-                CONNECTED{apiConnection.handle ? ` · @${apiConnection.handle}` : ''}
+                CONNECTED{apiConnection?.handle ? ` · @${apiConnection.handle}` : ''}
+              </span>
+            ) : connectionStatus === 'invalid_token' ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-red-300 bg-red-50 px-2.5 py-1 text-[10px] font-bold tracking-wide text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+                <AlertTriangle aria-hidden="true" size={11} />
+                INVALID TOKEN
+              </span>
+            ) : connectionStatus === 'unreachable' ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[10px] font-bold tracking-wide text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                <Unplug aria-hidden="true" size={11} />
+                UNREACHABLE
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-2.5 py-1 text-[10px] font-bold tracking-wide text-muted">
@@ -389,21 +371,22 @@ export function ProjectFigmaPage() {
           </div>
         </div>
 
-        {connectionError && (
+        {(connectionError || (connectionStatus !== 'connected' && connectionStatus !== 'not_configured' && apiConnection?.message)) && (
           <p role="alert" className="mt-3 rounded-control border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
-            {connectionError}
+            {connectionError ?? apiConnection?.message}
           </p>
         )}
 
-        {!connectionLoading && apiConnection && !apiConnection.configured && (
+        {!connectionLoading && connectionStatus !== 'connected' && (
           <p className="mt-3 rounded-control border border-border bg-canvas px-3 py-2 text-xs leading-5 text-muted">
-            Add <code className="font-mono font-semibold text-foreground">FIGMA_API_TOKEN=figd_…</code>{' '}
-            to <code className="font-mono font-semibold text-foreground">apps/api/.env</code> and
-            restart the API to enable live file verification.
+            To enable optional REST API file verification, add{' '}
+            <code className="font-mono font-semibold text-foreground">FIGMA_API_TOKEN=figd_…</code>{' '}
+            to <code className="font-mono font-semibold text-foreground">apps/api/.env</code> and restart the backend API. Local Plugin API generation still works without a token.
           </p>
         )}
       </section>
 
+      {/* B. Destination Figma File */}
       <section
         aria-labelledby="figma-source-heading"
         className="rounded-card border border-border bg-surface p-4 shadow-card sm:p-5"
@@ -411,14 +394,14 @@ export function ProjectFigmaPage() {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 id="figma-source-heading" className="text-base font-semibold text-foreground">
-              Figma source
+              B. Destination Figma File
             </h2>
             <p className="mt-1 text-xs leading-5 text-muted">
-              Saved project source fields. MCP credentials remain server-side and are never returned to this page.
+              Supply your own destination Figma Design file URL. No default or legacy file is pre-filled, and existing pages are never overwritten by the plugin.
             </p>
           </div>
           <span className="rounded-full border border-border bg-canvas px-2.5 py-1 text-[10px] font-bold tracking-wide text-foreground">
-            {figmaConnectionStatus.replaceAll('_', ' ').toUpperCase()}
+            {project.figmaConnectionStatus.replaceAll('_', ' ').toUpperCase()}
           </span>
         </div>
 
@@ -428,64 +411,93 @@ export function ProjectFigmaPage() {
             <input
               type="text"
               value={figmaUrl}
-              onChange={(event) => setFigmaUrl(event.target.value)}
-              placeholder="https://www.figma.com/design/QpXJ0IZmRcMeEEwMex0crd/ayush"
+              onChange={(event) => {
+                setFigmaUrl(event.target.value)
+                setSaveError(null)
+              }}
+              placeholder="https://www.figma.com/design/<file-key>/<file-name>"
               className="mt-1.5 w-full rounded-control border border-border bg-canvas px-3 py-2 text-sm text-foreground"
             />
           </label>
           <label className="text-xs font-medium text-foreground">
-            Node ID
+            Node ID (optional)
             <input
               type="text"
               value={figmaNodeId}
-              onChange={(event) => setFigmaNodeId(event.target.value)}
-              placeholder="0:1"
+              onChange={(event) => {
+                setFigmaNodeId(event.target.value)
+                setSaveError(null)
+              }}
+              placeholder="e.g. 0:1"
               className="mt-1.5 w-full rounded-control border border-border bg-canvas px-3 py-2 text-sm text-foreground"
             />
           </label>
           <label className="text-xs font-medium text-foreground">
-            Page name
+            Page name (optional)
             <input
               type="text"
               value={figmaPageName}
               onChange={(event) => setFigmaPageName(event.target.value)}
-              placeholder="Page name from Figma metadata"
+              placeholder="Optional destination page label"
               className="mt-1.5 w-full rounded-control border border-border bg-canvas px-3 py-2 text-sm text-foreground"
             />
           </label>
           <label className="text-xs font-medium text-foreground">
-            File version
+            File version (optional)
             <input
               type="text"
               value={figmaVersion}
               onChange={(event) => setFigmaVersion(event.target.value)}
-              placeholder="Optional version identifier"
+              placeholder="Populated on live verify"
               className="mt-1.5 w-full rounded-control border border-border bg-canvas px-3 py-2 text-sm text-foreground"
             />
           </label>
         </div>
 
-        {project.figmaFileKey && (
+        {(extractedKey || project.figmaFileKey) && (
           <p className="mt-3 text-xs text-muted">
-            Saved file key: <span className="font-mono text-foreground">{project.figmaFileKey}</span>
+            Extracted file key:{' '}
+            <span className="font-mono text-foreground">{extractedKey ?? project.figmaFileKey}</span>
+            {derivedNodeFromUrl && !figmaNodeId.trim() && (
+              <> · URL node ID: <span className="font-mono text-foreground">{derivedNodeFromUrl}</span></>
+            )}
           </p>
         )}
+
+        {saveError && (
+          <p role="alert" className="mt-3 rounded-control border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+            {saveError}
+          </p>
+        )}
+
+        {saveFeedback && (
+          <p role="status" className="mt-3 rounded-control border border-green-300 bg-green-50 px-3 py-2 text-xs text-green-900 dark:border-green-900 dark:bg-green-950/40 dark:text-green-200">
+            {saveFeedback}
+          </p>
+        )}
+
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <button
             type="button"
-            onClick={() => void saveFigmaSource()}
-            className="min-h-10 rounded-control bg-primary px-4 py-2 text-sm font-semibold text-white hover:bg-primary-hover dark:text-[#192233]"
+            disabled={saveBusy}
+            onClick={() => void handleSaveSource()}
+            className="min-h-10 rounded-control bg-primary px-4 py-2 text-sm font-semibold text-white hover:bg-primary-hover disabled:opacity-50 dark:text-[#192233]"
           >
-            Save Figma source
+            {saveBusy ? 'Saving…' : 'Save source'}
           </button>
           <button
             type="button"
             onClick={() => void handleVerifyFile()}
-            disabled={verifyBusy || !figmaUrl.trim()}
+            disabled={verifyBusy || !project.figmaFileUrl || connectionStatus !== 'connected'}
+            title={
+              connectionStatus !== 'connected'
+                ? 'Configure a valid FIGMA_API_TOKEN in apps/api/.env to verify via REST API'
+                : undefined
+            }
             className="inline-flex min-h-10 items-center gap-2 rounded-control border border-border bg-canvas px-4 py-2 text-sm font-semibold text-foreground hover:bg-surface disabled:opacity-50"
           >
             <Link2 aria-hidden="true" size={15} />
-            {verifyBusy ? 'Verifying…' : 'Verify file (live)'}
+            {verifyBusy ? 'Verifying…' : 'Verify file (REST API)'}
           </button>
         </div>
 
@@ -504,120 +516,254 @@ export function ProjectFigmaPage() {
               Version {verifyResult.version ?? '—'}
               {verifyResult.last_modified &&
                 ` · last modified ${new Date(verifyResult.last_modified).toLocaleString()}`}
-              {verifyResult.role && ` · your role: ${verifyResult.role}`}
+              {verifyResult.role && ` · role: ${verifyResult.role}`}
             </p>
           </div>
         )}
       </section>
 
-      <section aria-labelledby="figma-generate-heading" className="rounded-card border border-border bg-surface p-4 shadow-card sm:p-5">
-        <h2 id="figma-generate-heading" className="text-base font-semibold text-foreground">
-          Generate in Figma — real import
-        </h2>
-        <p className="mt-1 text-xs leading-5 text-muted">
-          Figma's REST API is read-only, so real file generation runs through the
-          bundled dev plugin: it fetches this project's payload and builds editable
-          frames (headings, copy, buttons, colour swatches, type specimen) on a new
-          page in your file.
-        </p>
-
-        <label className="mt-3 block text-xs font-medium text-foreground">
-          Payload endpoint for this project
-          <div className="mt-1.5 flex flex-wrap gap-2">
-            <input
-              type="text"
-              readOnly
-              value={payloadUrl}
-              onFocus={(event) => event.currentTarget.select()}
-              className="min-w-0 flex-1 rounded-control border border-border bg-canvas px-3 py-2 font-mono text-xs text-foreground"
-            />
-            <button
-              type="button"
-              onClick={() => void copyPayloadUrl()}
-              className="inline-flex min-h-10 items-center gap-2 rounded-control border border-border bg-canvas px-4 text-sm font-semibold text-foreground hover:bg-surface"
-            >
-              <Copy aria-hidden="true" size={15} />
-              {copied ? 'Copied' : 'Copy'}
-            </button>
-          </div>
-        </label>
-
-        <ol className="mt-4 space-y-2 text-xs leading-5 text-muted">
-          <li>
-            <span className="font-semibold text-foreground">1. One-time setup —</span> in the Figma desktop app run
-            <span className="font-mono text-foreground"> Plugins → Development → Import plugin from manifest…</span>{' '}
-            and pick <span className="font-mono text-foreground">figma-plugin/manifest.json</span> from this repo.
-          </li>
-          <li>
-            <span className="font-semibold text-foreground">2. Run the pipeline</span> on the Overview page (or generate
-            analysis + design system) so this project has a manifest.
-          </li>
-          <li>
-            <span className="font-semibold text-foreground">3. In Figma —</span> run
-            <span className="font-mono text-foreground"> Plugins → Development → PixelPilot Import</span>, paste this
-            project's ID, and click <span className="font-semibold text-foreground">Fetch &amp; build frames</span>.
-          </li>
-        </ol>
-        <p className="mt-3 text-[10px] font-bold tracking-wide text-muted">
-          FULL STEPS: figma-plugin/README.md · The workflow below is a UI preview of that plugin flow.
-        </p>
-      </section>
-
-      <FigmaPayloadPanels projectId={project.id} figmaFileUrl={project.figmaFileUrl} />
-
-      <section aria-labelledby="generation-overview-heading" className="space-y-3">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+      {/* C. Generation Readiness */}
+      <section
+        aria-labelledby="figma-readiness-heading"
+        className="rounded-card border border-border bg-surface p-4 shadow-card sm:p-5"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 id="generation-overview-heading" className="text-base font-semibold text-foreground">
-              Generation Overview
+            <h2 id="figma-readiness-heading" className="text-base font-semibold text-foreground">
+              C. Generation Readiness
             </h2>
             <p className="mt-1 text-xs leading-5 text-muted">
-              Saved project reference and preferences, alongside the current demo status.
+              Live checks against the backend API before importing into Figma Desktop.
             </p>
           </div>
-          <span className="w-fit rounded-full border border-border bg-primary-subtle px-2.5 py-1 text-[10px] font-bold tracking-wide text-foreground">
-            DEMO · {currentWorkflow.status.replaceAll('-', ' ').toUpperCase()}
-          </span>
+          <button
+            type="button"
+            onClick={() => void loadReadiness()}
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-control border border-border bg-canvas px-3 text-xs font-semibold text-foreground hover:bg-surface"
+          >
+            <RefreshCw aria-hidden="true" size={13} />
+            Refresh
+          </button>
         </div>
-        <ProjectSummaryCard project={project} />
+
+        <ul className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {readinessItems.map((item) => (
+            <li
+              key={item.label}
+              className="flex items-start gap-2.5 rounded-control border border-border bg-canvas px-3 py-2.5"
+            >
+              {item.ready ? (
+                <CheckCircle2 aria-hidden="true" size={15} className="mt-0.5 shrink-0 text-green-600 dark:text-green-400" />
+              ) : (
+                <Circle aria-hidden="true" size={15} className="mt-0.5 shrink-0 text-muted" />
+              )}
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-foreground">{item.label}</p>
+                <p className="mt-0.5 break-words text-[11px] text-muted">{item.detail}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
+
+        <div className="mt-4 grid gap-3 md:grid-cols-2">
+          <label className="block text-xs font-medium text-foreground">
+            Project ID (paste into plugin)
+            <div className="mt-1.5 flex gap-2">
+              <input
+                type="text"
+                readOnly
+                value={project.id}
+                onFocus={(event) => event.currentTarget.select()}
+                className="min-w-0 flex-1 rounded-control border border-border bg-canvas px-3 py-2 font-mono text-xs text-foreground"
+              />
+              <button
+                type="button"
+                onClick={() => void copyText('project', project.id)}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-control border border-border bg-canvas px-3 text-xs font-semibold text-foreground hover:bg-surface"
+              >
+                <Copy aria-hidden="true" size={13} />
+                {copiedKey === 'project' ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+          </label>
+          <label className="block text-xs font-medium text-foreground">
+            Backend payload endpoint
+            <div className="mt-1.5 flex gap-2">
+              <input
+                type="text"
+                readOnly
+                value={payloadUrl}
+                onFocus={(event) => event.currentTarget.select()}
+                className="min-w-0 flex-1 rounded-control border border-border bg-canvas px-3 py-2 font-mono text-xs text-foreground"
+              />
+              <button
+                type="button"
+                onClick={() => void copyText('payload', payloadUrl)}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-control border border-border bg-canvas px-3 text-xs font-semibold text-foreground hover:bg-surface"
+              >
+                <Copy aria-hidden="true" size={13} />
+                {copiedKey === 'payload' ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+          </label>
+        </div>
       </section>
 
-      <GenerationConfiguration
-        configuration={configuration}
-        disabled={currentWorkflow.status === 'running'}
-        issues={configurationIssues}
-        onChange={updateConfiguration}
-      />
+      {/* D. Responsive Frames (manifest-backed planned frames) */}
+      <section aria-labelledby="figma-frames-heading" className="space-y-3">
+        <div>
+          <h2 id="figma-frames-heading" className="text-base font-semibold text-foreground">
+            D. Responsive Frames (Desktop 1440 · Tablet 768 · Mobile 390)
+          </h2>
+          <p className="mt-1 text-xs leading-5 text-muted">
+            Manifest-backed frames planned for creation inside Figma Desktop. These are distinct from verified created nodes shown in Section F.
+          </p>
+        </div>
+        <FigmaPayloadPanels
+          payload={payload}
+          loading={payloadLoading}
+          error={payloadError}
+          figmaFileUrl={project.figmaFileUrl}
+          onRetry={() => void loadReadiness()}
+        />
+      </section>
 
-      <GenerationControls
-        status={currentWorkflow.status}
-        canStart={configurationIssues.length === 0}
-        feedback={controlFeedback}
-        error={controlError}
-        onStart={startGeneration}
-        onCancel={cancelGeneration}
-        onRetry={retryFailedGeneration}
-        onReset={resetDemoWorkflow}
-      />
+      {/* E. Real Generation Instructions */}
+      <section
+        aria-labelledby="figma-instructions-heading"
+        className="rounded-card border border-border bg-surface p-4 shadow-card sm:p-5"
+      >
+        <h2 id="figma-instructions-heading" className="text-base font-semibold text-foreground">
+          E. Real Generation Instructions (Figma Desktop Plugin)
+        </h2>
+        <p className="mt-1 text-xs leading-5 text-muted">
+          Because Figma&apos;s REST API is read-only, native editable nodes can only be created inside Figma Desktop via the bundled development plugin.
+        </p>
+        <ol className="mt-3 space-y-2 text-xs leading-5 text-muted">
+          <li><strong className="text-foreground">1. One-time install:</strong> In Figma Desktop, open <code className="font-mono text-foreground">Plugins → Development → Import plugin from manifest…</code> and select <code className="font-mono text-foreground">figma-plugin/manifest.json</code>.</li>
+          <li><strong className="text-foreground">2. Open destination Figma file:</strong> Open your target Figma Design file (never an unrelated legacy file).</li>
+          <li><strong className="text-foreground">3. Run plugin:</strong> Open <code className="font-mono text-foreground">Plugins → Development → PixelPilot Import</code>.</li>
+          <li><strong className="text-foreground">4. Enter project ID:</strong> Paste <code className="font-mono text-foreground">{project.id}</code> and keep API base as <code className="font-mono text-foreground">http://localhost:8000</code>.</li>
+          <li><strong className="text-foreground">5. Fetch payload &amp; build frames:</strong> Click <strong>Fetch payload &amp; build frames</strong>. The plugin creates a new uniquely named page, Desktop/Tablet/Mobile frames, sections, swatches, typography specimens, and reusable Button components.</li>
+          <li><strong className="text-foreground">6. Verify output:</strong> Inspect the plugin report panel, then refresh Section F below to view the recorded report.</li>
+        </ol>
+      </section>
 
-      <GenerationWorkflow
-        status={currentWorkflow.status}
-        stages={currentWorkflow.stages}
-        configuration={configuration}
-      />
+      {/* F. Generation Results (actual plugin report or honest NOT VERIFIED) */}
+      <section
+        aria-labelledby="figma-results-heading"
+        className="rounded-card border border-border bg-surface p-4 shadow-card sm:p-5"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <span className="grid size-9 shrink-0 place-items-center rounded-control bg-primary-subtle text-primary">
+              <ShieldCheck aria-hidden="true" size={17} />
+            </span>
+            <div>
+              <h2 id="figma-results-heading" className="text-base font-semibold text-foreground">
+                F. Generation Results
+              </h2>
+              <p className="mt-1 text-xs leading-5 text-muted">
+                Actual outcome reported by the Figma Desktop plugin. No counts, node IDs, or durations are fabricated.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <span
+              className={`rounded-full px-2.5 py-1 text-[10px] font-bold tracking-wide ${
+                report?.status === 'completed'
+                  ? 'bg-green-100 text-green-900 dark:bg-green-950/60 dark:text-green-200'
+                  : report?.status === 'partial'
+                    ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
+                    : report?.status === 'failed'
+                      ? 'bg-red-100 text-red-900 dark:bg-red-950/60 dark:text-red-200'
+                      : 'border border-border bg-canvas text-muted'
+              }`}
+            >
+              {report ? report.status.toUpperCase() : 'NOT VERIFIED'}
+            </span>
+            <button
+              type="button"
+              onClick={() => void loadReport()}
+              aria-label="Refresh generation results"
+              className="grid size-8 place-items-center rounded-control border border-border text-muted hover:bg-canvas hover:text-foreground"
+            >
+              <RefreshCw aria-hidden="true" size={14} />
+            </button>
+          </div>
+        </div>
 
-      <FramePreview configuration={configuration} />
+        {reportError && (
+          <p role="alert" className="mt-3 rounded-control border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+            {reportError}
+          </p>
+        )}
 
-      <ValidationSummary
-        status={currentWorkflow.status}
-        configuration={configuration}
-      />
+        {reportLoading ? (
+          <p aria-busy="true" className="mt-3 text-xs text-muted">
+            Loading generation report…
+          </p>
+        ) : !report ? (
+          <div className="mt-3 rounded-control border border-dashed border-border bg-canvas px-4 py-4 text-xs leading-5 text-muted">
+            <strong className="text-foreground">NOT VERIFIED —</strong> no Figma Desktop plugin generation report has been recorded for this project yet. Run the plugin following Section E above to create actual Figma nodes and record real counts here.
+          </div>
+        ) : (
+          <div className="mt-4 space-y-3">
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              <ResultTile label="Frames created" value={String(report.frames_created.length)} />
+              <ResultTile label="Sections / nodes" value={`${report.sections_created} / ${report.nodes_created}`} />
+              <ResultTile label="Components / instances" value={`${report.components_created} / ${report.instances_created}`} />
+              <ResultTile label="Measured duration" value={`${report.duration_ms} ms`} />
+            </div>
+            <div className="rounded-control bg-canvas px-3 py-2.5 text-xs leading-5 text-muted">
+              <p><strong className="text-foreground">Destination file:</strong> {report.file_name ?? 'NOT VERIFIED'}</p>
+              <p><strong className="text-foreground">Created page:</strong> {report.page_name ?? 'NOT VERIFIED'}{report.page_id ? ` (${report.page_id})` : ''}</p>
+              <p><strong className="text-foreground">Auto Layout:</strong> {report.auto_layout_status}</p>
+              <p><strong className="text-foreground">Manifest version:</strong> {report.manifest_version ?? '—'} · <strong className="text-foreground">Recorded:</strong> {new Date(report.recorded_at).toLocaleString()}</p>
+            </div>
+            {report.frames_created.length > 0 && (
+              <ul className="space-y-1.5">
+                {report.frames_created.map((frame, index) => (
+                  <li
+                    key={`${frame.name}-${index}`}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border bg-canvas px-3 py-2 text-xs"
+                  >
+                    <span className="font-semibold text-foreground">{frame.name}</span>
+                    <span className="text-muted">
+                      {frame.width}×{frame.height ?? '?'}px · {frame.sections_created} sections · Auto Layout: {frame.auto_layout_applied ? 'yes' : 'no'}
+                      {frame.node_id ? ` · ${frame.node_id}` : ''}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {report.skipped_operations.length > 0 && (
+              <p className="text-xs text-amber-800 dark:text-amber-200">
+                Skipped: {report.skipped_operations.join('; ')}
+              </p>
+            )}
+            {report.failed_operations.length > 0 && (
+              <p role="alert" className="text-xs text-red-800 dark:text-red-200">
+                Failed: {report.failed_operations.join('; ')}
+              </p>
+            )}
+            {report.warnings.length > 0 && (
+              <p className="text-xs text-muted">
+                Warnings: {report.warnings.join('; ')}
+              </p>
+            )}
+          </div>
+        )}
+      </section>
+    </div>
+  )
+}
 
-      <GenerationOutput
-        status={currentWorkflow.status}
-        configuration={configuration}
-        durationMs={currentWorkflow.durationMs}
-      />
+function ResultTile({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-control border border-border bg-canvas px-3 py-2">
+      <p className="text-[11px] font-medium text-muted">{label}</p>
+      <p className="mt-0.5 text-base font-bold text-foreground">{value}</p>
     </div>
   )
 }

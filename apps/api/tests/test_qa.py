@@ -174,38 +174,153 @@ def test_normalize_hex_color_expands_shorthand():
 
 
 def test_spawn_command_wraps_windows_cmd_shims(monkeypatch):
-    """npm.cmd on Windows needs `cmd /c` — CreateProcess can't run it.
+    """npm.cmd/npx.cmd on Windows resolve explicitly and run via `cmd.exe /d /c`."""
+    from app.services import qa_runner
 
-    Regression: on Windows the QA dependency check died with
-    ``[WinError2] The system cannot find the file specified`` because
-    subprocess was given bare ``npm`` (a .cmd shim) to execute.
-    """
+    monkeypatch.setattr(qa_runner.sys, "platform", "win32")
+    monkeypatch.setattr(
+        qa_runner, "_resolve_windows_cmd_exe", lambda: r"C:\Windows\System32\cmd.exe"
+    )
+    mapping = {
+        "npm.cmd": r"C:\Program Files\nodejs\npm.cmd",
+        "npx.cmd": r"C:\Program Files\nodejs\npx.cmd",
+    }
+    monkeypatch.setattr(qa_runner.shutil, "which", lambda name: mapping.get(name))
+
+    assert qa_runner._spawn_command(["npm", "install", "--no-audit", "--no-fund"]) == [
+        r"C:\Windows\System32\cmd.exe",
+        "/d",
+        "/c",
+        r"C:\Program Files\nodejs\npm.cmd",
+        "install",
+        "--no-audit",
+        "--no-fund",
+    ]
+    assert qa_runner._spawn_command(["npx", "tsc", "--noEmit"]) == [
+        r"C:\Windows\System32\cmd.exe",
+        "/d",
+        "/c",
+        r"C:\Program Files\nodejs\npx.cmd",
+        "tsc",
+        "--noEmit",
+    ]
+
+
+def test_spawn_command_prefers_cmd_over_extensionless_windows_script(monkeypatch):
+    """Node.js installs extensionless `npm` beside `npm.cmd`; pick `npm.cmd`."""
+    from app.services import qa_runner
+
+    monkeypatch.setattr(qa_runner.sys, "platform", "win32")
+    monkeypatch.setattr(
+        qa_runner, "_resolve_windows_cmd_exe", lambda: r"C:\Windows\System32\cmd.exe"
+    )
+    mapping = {
+        "npm": r"C:\Program Files\nodejs\npm",
+        "npm.cmd": r"C:\Program Files\nodejs\npm.cmd",
+    }
+    monkeypatch.setattr(qa_runner.shutil, "which", lambda name: mapping.get(name))
+
+    assert qa_runner._spawn_command(["npm", "install"]) == [
+        r"C:\Windows\System32\cmd.exe",
+        "/d",
+        "/c",
+        r"C:\Program Files\nodejs\npm.cmd",
+        "install",
+    ]
+
+
+def test_resolve_node_executable_rejects_extensionless_on_windows(monkeypatch):
     from app.services import qa_runner
 
     monkeypatch.setattr(qa_runner.sys, "platform", "win32")
     monkeypatch.setattr(
         qa_runner.shutil,
         "which",
-        lambda name: r"C:\Program Files\nodejs\npm.cmd",
+        lambda name: r"C:\Program Files\nodejs\npm" if name == "npm" else None,
+    )
+    monkeypatch.setattr(qa_runner, "_windows_node_fallback_paths", lambda tool: [])
+
+    assert qa_runner._resolve_node_executable("npm") is None
+
+
+def test_resolve_node_executable_windows_fallback_program_files(monkeypatch, tmp_path):
+    """Fallback finds npm.cmd in %ProgramFiles%\\nodejs when PATH lacks it."""
+    from app.services import qa_runner
+
+    nodejs_dir = tmp_path / "nodejs"
+    nodejs_dir.mkdir()
+    npm_cmd = nodejs_dir / "npm.cmd"
+    npm_cmd.write_text("@echo off\n", encoding="utf-8")
+
+    monkeypatch.setattr(qa_runner.sys, "platform", "win32")
+    monkeypatch.setattr(qa_runner.shutil, "which", lambda name: None)
+    monkeypatch.setenv("ProgramFiles", str(tmp_path))
+    monkeypatch.delenv("ProgramFiles(x86)", raising=False)
+    monkeypatch.delenv("LocalAppData", raising=False)
+    monkeypatch.delenv("NVM_SYMLINK", raising=False)
+
+    assert qa_runner._resolve_node_executable("npm") == str(npm_cmd)
+
+
+def test_spawn_command_windows_program_files_x86_path(monkeypatch):
+    """Parentheses inside a quoted Program Files (x86) shim path are valid."""
+    from app.services import qa_runner
+
+    monkeypatch.setattr(qa_runner.sys, "platform", "win32")
+    monkeypatch.setattr(
+        qa_runner, "_resolve_windows_cmd_exe", lambda: r"C:\Windows\System32\cmd.exe"
+    )
+    monkeypatch.setattr(
+        qa_runner.shutil,
+        "which",
+        lambda name: r"C:\Program Files (x86)\nodejs\npm.cmd"
+        if name == "npm.cmd"
+        else None,
     )
     assert qa_runner._spawn_command(["npm", "install"]) == [
-        "cmd", "/c", "npm", "install",
+        r"C:\Windows\System32\cmd.exe",
+        "/d",
+        "/c",
+        r"C:\Program Files (x86)\nodejs\npm.cmd",
+        "install",
     ]
-    assert qa_runner._spawn_command(["npx", "tsc", "--noEmit"]) == [
-        "cmd", "/c", "npx", "tsc", "--noEmit",
-    ]
+
+
+def test_spawn_command_windows_rejects_cmd_metacharacters(monkeypatch):
+    import pytest
+    from app.services import qa_runner
+
+    monkeypatch.setattr(qa_runner.sys, "platform", "win32")
+    monkeypatch.setattr(
+        qa_runner.shutil,
+        "which",
+        lambda name: r"C:\Program Files\nodejs\npm.cmd" if name == "npm.cmd" else None,
+    )
+    for bad_arg in (
+        "install&calc",
+        "install|whoami",
+        "foo^bar",
+        "%COMSPEC%",
+        "foo>out",
+        'foo"bar',
+        "foo\nbar",
+        "$(evil)",
+        "has space last",
+    ):
+        with pytest.raises(ValueError):
+            qa_runner._spawn_command(["npm", "install", bad_arg])
 
 
 def test_spawn_command_posix_passthrough(monkeypatch):
     from app.services import qa_runner
 
-    monkeypatch.setattr(qa_runner.sys, "platform", "linux")
-    monkeypatch.setattr(
-        qa_runner.shutil, "which", lambda name: "/usr/bin/npm"
-    )
-    assert qa_runner._spawn_command(["npm", "install"]) == [
-        "npm", "install",
-    ]
+    monkeypatch.setattr(qa_runner.shutil, "which", lambda name: "/usr/bin/npm")
+    for platform in ("linux", "darwin"):
+        monkeypatch.setattr(qa_runner.sys, "platform", platform)
+        assert qa_runner._spawn_command(["npm", "install"]) == [
+            "npm",
+            "install",
+        ]
 
 
 def test_spawn_command_win32_exe_passthrough(monkeypatch):
@@ -219,7 +334,8 @@ def test_spawn_command_win32_exe_passthrough(monkeypatch):
         lambda name: r"C:\tools\python.exe",
     )
     assert qa_runner._spawn_command(["python", "--version"]) == [
-        "python", "--version",
+        "python",
+        "--version",
     ]
 
 
@@ -227,3 +343,271 @@ def test_spawn_command_empty_args_unwrap_safe():
     from app.services import qa_runner
 
     assert qa_runner._spawn_command([]) == []
+
+
+def test_run_command_windows_mocked_subprocess(monkeypatch, tmp_path):
+    """Verify safe subprocess kwargs, resolved npm.cmd, and PATH injection."""
+    import json
+    import subprocess
+    from app.services import code_generator, qa_runner
+
+    monkeypatch.setattr(code_generator, "GENERATED_ROOT", tmp_path)
+    project_dir = tmp_path / "proj-win"
+    project_dir.mkdir()
+    (project_dir / "package.json").write_text(
+        json.dumps({"name": "gen-app", "dependencies": {"react": "^18.0.0"}}),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(qa_runner.sys, "platform", "win32")
+    monkeypatch.setenv("PATH", r"C:\Windows\System32")
+    monkeypatch.setattr(
+        qa_runner, "_resolve_windows_cmd_exe", lambda: r"C:\Windows\System32\cmd.exe"
+    )
+    monkeypatch.setattr(
+        qa_runner.shutil,
+        "which",
+        lambda name: r"C:\Program Files\nodejs\npm.cmd" if name == "npm.cmd" else None,
+    )
+
+    captured = {}
+
+    def fake_run(args, **kwargs):
+        captured["args"] = args
+        captured["kwargs"] = kwargs
+        return subprocess.CompletedProcess(args, 0, stdout="added 42 packages\n", stderr="")
+
+    monkeypatch.setattr(qa_runner.subprocess, "run", fake_run)
+
+    ok, output = qa_runner._run_command(
+        ["npm", "install", "--no-audit", "--no-fund"], project_dir, 300
+    )
+    assert ok is True
+    assert "added 42 packages" in output
+    assert captured["args"] == [
+        r"C:\Windows\System32\cmd.exe",
+        "/d",
+        "/c",
+        r"C:\Program Files\nodejs\npm.cmd",
+        "install",
+        "--no-audit",
+        "--no-fund",
+    ]
+    kwargs = captured["kwargs"]
+    assert kwargs["cwd"] == str(project_dir.resolve())
+    assert kwargs["shell"] is False
+    assert kwargs["capture_output"] is True
+    assert kwargs["text"] is True
+    assert kwargs["encoding"] == "utf-8"
+    assert kwargs["errors"] == "replace"
+    assert kwargs["timeout"] == 300
+    assert kwargs["check"] is False
+    assert kwargs["env"]["PATH"].startswith(r"C:\Program Files\nodejs;")
+
+
+def test_run_command_posix_mocked_subprocess(monkeypatch, tmp_path):
+    import json
+    import subprocess
+    from app.services import code_generator, qa_runner
+
+    monkeypatch.setattr(code_generator, "GENERATED_ROOT", tmp_path)
+    project_dir = tmp_path / "proj-posix"
+    project_dir.mkdir()
+    (project_dir / "package.json").write_text(
+        json.dumps({"name": "gen-app", "dependencies": {"react": "^18.0.0"}}),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(qa_runner.sys, "platform", "linux")
+    monkeypatch.setattr(qa_runner.shutil, "which", lambda name: "/usr/bin/npm")
+
+    captured = {}
+
+    def fake_run(args, **kwargs):
+        captured["args"] = args
+        captured["kwargs"] = kwargs
+        return subprocess.CompletedProcess(args, 0, stdout="ok", stderr="")
+
+    monkeypatch.setattr(qa_runner.subprocess, "run", fake_run)
+
+    ok, output = qa_runner._run_command(
+        ["npm", "install", "--no-audit", "--no-fund"], project_dir, 120
+    )
+    assert ok is True
+    assert output == "ok"
+    assert captured["args"] == ["npm", "install", "--no-audit", "--no-fund"]
+    assert captured["kwargs"]["shell"] is False
+    assert captured["kwargs"]["timeout"] == 120
+    assert captured["kwargs"]["env"] is None
+
+
+def test_run_command_handles_timeout_and_oserror(monkeypatch, tmp_path):
+    import json
+    import subprocess
+    from app.services import code_generator, qa_runner
+
+    monkeypatch.setattr(code_generator, "GENERATED_ROOT", tmp_path)
+    project_dir = tmp_path / "proj-err"
+    project_dir.mkdir()
+    (project_dir / "package.json").write_text(json.dumps({"name": "x"}), encoding="utf-8")
+
+    monkeypatch.setattr(qa_runner.sys, "platform", "win32")
+    monkeypatch.setattr(
+        qa_runner, "_resolve_windows_cmd_exe", lambda: r"C:\Windows\System32\cmd.exe"
+    )
+    monkeypatch.setattr(
+        qa_runner.shutil,
+        "which",
+        lambda name: r"C:\Program Files\nodejs\npm.cmd" if name == "npm.cmd" else None,
+    )
+
+    def raise_timeout(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, timeout=5, output=b"partial stdout")
+
+    monkeypatch.setattr(qa_runner.subprocess, "run", raise_timeout)
+    ok, msg = qa_runner._run_command(["npm", "install"], project_dir, 5)
+    assert ok is False
+    assert "timed out after 5s" in msg
+    assert "partial stdout" in msg
+
+    def raise_oserror(args, **kwargs):
+        raise FileNotFoundError(2, "The system cannot find the file specified")
+
+    monkeypatch.setattr(qa_runner.subprocess, "run", raise_oserror)
+    ok, msg = qa_runner._run_command(["npm", "install"], project_dir, 5)
+    assert ok is False
+    assert "Could not run npm install" in msg
+    assert r"C:\Program Files\nodejs\npm.cmd" in msg
+
+
+def test_run_command_rejects_disallowed_executable(monkeypatch, tmp_path):
+    from app.services import code_generator, qa_runner
+
+    monkeypatch.setattr(code_generator, "GENERATED_ROOT", tmp_path)
+    called = False
+
+    def fail_if_called(*args, **kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("subprocess.run must not be called")
+
+    monkeypatch.setattr(qa_runner.subprocess, "run", fail_if_called)
+
+    for bad_cmd in ([], ["powershell", "-Command", "whoami"], ["cmd", "/c", "dir"]):
+        ok, msg = qa_runner._run_command(bad_cmd, tmp_path / "proj", 5)
+        assert ok is False
+        assert "disallowed" in msg.lower()
+    assert called is False
+
+
+def test_check_dependencies_blocks_protected_and_outside_dirs(monkeypatch):
+    from pathlib import Path
+    from app.services import code_generator, qa_runner
+
+    called = False
+
+    def fail_if_called(*args, **kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("subprocess.run must not be called")
+
+    monkeypatch.setattr(qa_runner.subprocess, "run", fail_if_called)
+
+    repo_root = Path(__file__).resolve().parents[3]
+    for target in (
+        repo_root,
+        repo_root / "apps" / "web",
+        repo_root / "apps" / "api",
+        code_generator.GENERATED_ROOT,
+        code_generator.GENERATED_ROOT / ".." / ".." / ".." / "web",
+    ):
+        result = qa_runner._check_dependencies(target)
+        assert result["status"] == "failed", (target, result)
+        assert "validation failed" in result["message"].lower()
+    assert called is False
+
+
+def test_check_dependencies_validates_package_json(monkeypatch, tmp_path):
+    from app.services import code_generator, qa_runner
+
+    monkeypatch.setattr(code_generator, "GENERATED_ROOT", tmp_path)
+    called = False
+
+    def fail_if_called(*args, **kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("subprocess.run must not be called")
+
+    monkeypatch.setattr(qa_runner.subprocess, "run", fail_if_called)
+
+    # Missing directory
+    assert qa_runner._check_dependencies(tmp_path / "missing")["status"] == "failed"
+
+    # Missing package.json
+    no_pkg = tmp_path / "no-pkg"
+    no_pkg.mkdir()
+    res = qa_runner._check_dependencies(no_pkg)
+    assert res["status"] == "failed"
+    assert "package.json is missing" in (res["details"] or "")
+
+    # Invalid JSON
+    bad_json = tmp_path / "bad-json"
+    bad_json.mkdir()
+    (bad_json / "package.json").write_text("{not json", encoding="utf-8")
+    assert qa_runner._check_dependencies(bad_json)["status"] == "failed"
+
+    # Non-object JSON
+    list_json = tmp_path / "list-json"
+    list_json.mkdir()
+    (list_json / "package.json").write_text("[]", encoding="utf-8")
+    assert qa_runner._check_dependencies(list_json)["status"] == "failed"
+
+    # Invalid dependencies section
+    bad_deps = tmp_path / "bad-deps"
+    bad_deps.mkdir()
+    (bad_deps / "package.json").write_text('{"dependencies": []}', encoding="utf-8")
+    assert qa_runner._check_dependencies(bad_deps)["status"] == "failed"
+
+    # Symlink package.json escaping project dir
+    outside = tmp_path / "outside.json"
+    outside.write_text('{"name": "escape"}', encoding="utf-8")
+    escape_dir = tmp_path / "escape"
+    escape_dir.mkdir()
+    (escape_dir / "package.json").symlink_to(outside)
+    res = qa_runner._check_dependencies(escape_dir)
+    assert res["status"] == "failed"
+    assert "outside generated project directory" in (res["details"] or "")
+
+    assert called is False
+
+
+def test_check_dependencies_skips_when_npm_missing_and_checks_dir(monkeypatch, tmp_path):
+    import json
+    from app.services import code_generator, qa_runner
+
+    monkeypatch.setattr(code_generator, "GENERATED_ROOT", tmp_path)
+    proj = tmp_path / "valid-proj"
+    proj.mkdir()
+    (proj / "package.json").write_text(
+        json.dumps({"name": "valid-proj", "dependencies": {}}),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(qa_runner, "_resolve_node_executable", lambda tool: None)
+    assert qa_runner._check_dependencies(proj)["status"] == "skipped"
+
+    monkeypatch.setattr(qa_runner, "_resolve_node_executable", lambda tool: "/usr/bin/npm")
+    # Regular file named node_modules must NOT count as installed dependencies.
+    (proj / "node_modules").write_text("not a dir", encoding="utf-8")
+    monkeypatch.setattr(qa_runner, "_run_command", lambda *a, **kw: (False, "ran"))
+    res = qa_runner._check_dependencies(proj)
+    assert res["status"] == "failed"
+    assert res["details"] == "ran"
+
+    # Real node_modules directory passes without re-running npm install.
+    (proj / "node_modules").unlink()
+    (proj / "node_modules").mkdir()
+    res = qa_runner._check_dependencies(proj)
+    assert res["status"] == "passed"
+    assert "already present" in res["message"]
+

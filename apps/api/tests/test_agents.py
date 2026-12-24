@@ -124,7 +124,7 @@ def test_design_validation_empty_project_reports_failures(
         "qa_validation",
     } <= check_ids
     for check in report["checks"]:
-        assert check["status"] in ("passed", "warning", "failed")
+        assert check["status"] in ("passed", "warning", "failed", "skipped", "unverified")
         assert check["label"] and check["detail"]
 
 
@@ -154,8 +154,11 @@ def test_design_validation_after_full_pipeline_passes(client: TestClient):
     )
     assert response.status_code == 200, response.text
     report = response.json()
-    assert report["status"] == "passed", report
     assert report["summary"]["failed"] == 0, report["summary"]
+    expected_status = (
+        "completed_with_warnings" if report["summary"]["warning"] > 0 else "passed"
+    )
+    assert report["status"] == expected_status, report
     assert report["summary"]["passed"] >= 9, report["summary"]
 
     by_id = {check["id"]: check for check in report["checks"]}
@@ -223,8 +226,11 @@ def test_agent_bundle_contains_all_deliverables(client: TestClient):
         import json as _json
 
         report = _json.loads(archive.read("reports/validation.json"))
-        assert report["status"] == "passed", report["summary"]
         assert report["summary"]["failed"] == 0
+        expected_status = (
+            "completed_with_warnings" if report["summary"]["warning"] > 0 else "passed"
+        )
+        assert report["status"] == expected_status, report["summary"]
 
         payload = _json.loads(archive.read("figma/payload.json"))
         assert payload["schema"] == "pixelpilot.figma-payload/1"

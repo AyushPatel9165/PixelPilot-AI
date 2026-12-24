@@ -115,11 +115,27 @@ def build_figma_payload(session: Session, project_id: UUID) -> dict[str, Any]:
     ]
     typography = styles.get("typography") or []
     font_family = None
+    font_provenance = "unavailable"
     for entry in typography:
-        family = ((entry.get("typography") or {}).get("font_family")) or None
+        typo_block = entry.get("typography") or {}
+        family = typo_block.get("font_family") or None
         if family:
             font_family = family
+            prov = typo_block.get("provenance") or {}
+            font_provenance = str(prov.get("state") or "observed") if isinstance(prov, dict) else "observed"
             break
+
+    extraction = manifest.get("extraction") or {}
+    inferred_fields = [str(f) for f in (extraction.get("missing_fields") or [])]
+    payload_warnings: list[str] = []
+    if font_family is None:
+        payload_warnings.append(
+            "No font family was present in the design manifest; payload font is null (no fallback fabricated)."
+        )
+    if inferred_fields:
+        payload_warnings.append(
+            f"Inferred/unobserved manifest fields: {', '.join(inferred_fields)}."
+        )
 
     by_id = {
         n.get("id"): n for n in (manifest.get("nodes") or []) if n.get("id")
@@ -196,9 +212,12 @@ def build_figma_payload(session: Session, project_id: UUID) -> dict[str, Any]:
         "project": {"id": str(project.id), "name": project.name},
         "tokens": {
             "colors": colors[:MAX_SWATCHES],
-            "font": font_family or "Inter",
+            "font": font_family,
+            "font_provenance": font_provenance,
+            "inferred_fields": inferred_fields,
         },
         "buttons": buttons,
         "frames": frames,
+        "warnings": payload_warnings,
         "manifest_version": manifest_response.version,
     }

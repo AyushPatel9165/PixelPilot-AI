@@ -5,7 +5,7 @@ export default defineConfig({
   plugins: [react()],
   test: {
     environment: 'jsdom',
-    include: ['src/**/*.test.ts'],
+    include: ['src/**/*.test.{ts,tsx}'],
     env: {
       // Same-origin requests: apiRequest prefixes paths with this; empty
       // keeps URLs exactly as the tests assert them.

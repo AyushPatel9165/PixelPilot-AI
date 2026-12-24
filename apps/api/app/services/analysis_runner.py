@@ -358,7 +358,14 @@ class AnalysisRunner:
                 self._finalize_cancelled(analysis_id)
                 return
 
-            result = self._perform_analysis(mode, fixture_id, source_url, cancel_event)
+            result = self._perform_analysis(
+                mode,
+                fixture_id,
+                source_url,
+                cancel_event,
+                project_id=project_id,
+                analysis_id=analysis_id,
+            )
 
             if cancel_event.is_set():
                 self._finalize_cancelled(analysis_id)
@@ -467,6 +474,9 @@ class AnalysisRunner:
         fixture_id: Optional[str],
         source_url: Optional[str],
         cancel_event: threading.Event,
+        *,
+        project_id: Optional[uuid.UUID] = None,
+        analysis_id: Optional[uuid.UUID] = None,
     ) -> dict[str, Any]:
         """Produce a validated AnalysisResult dict for the run."""
         if cancel_event.is_set():
@@ -490,7 +500,13 @@ class AnalysisRunner:
         elif mode == "restricted_live":
             if not source_url:
                 raise ValueError("Restricted-live analyses require a source URL.")
-            result = asyncio.run(WebsiteAnalyzer.analyze_url(source_url))
+            result = asyncio.run(
+                WebsiteAnalyzer.analyze_url(
+                    source_url,
+                    project_id=str(project_id) if project_id else None,
+                    analysis_id=str(analysis_id) if analysis_id else None,
+                )
+            )
             result["mode"] = mode
         else:
             raise ValueError(f"Unknown analysis mode: {mode!r}")

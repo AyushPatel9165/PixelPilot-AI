@@ -221,3 +221,40 @@ def test_restricted_live_requires_website_url(client: TestClient):
 def test_analysis_list_excludes_missing_project(client: TestClient):
     response = client.get(f"/api/v1/projects/{uuid.uuid4()}/analyses")
     assert response.status_code == 404, response.text
+
+
+def test_analysis_viewport_screenshot_route_confinement(client: TestClient, monkeypatch, tmp_path):
+    from app.api.routes import analyses as analyses_route
+
+    monkeypatch.setattr(analyses_route, "ANALYSIS_SCREENSHOT_DIR", tmp_path)
+    project_id = _create_project(client)
+    other_project_id = _create_project(client)
+    submitted = _submit(
+        client, project_id, {"mode": "fixture", "fixture_id": "landing-v1"}
+    )
+    analysis_id = submitted.json()["id"]
+    _wait_terminal(client, project_id, analysis_id)
+
+    # Disallowed viewport names rejected.
+    bad = client.get(f"/api/v1/projects/{project_id}/analyses/{analysis_id}/screenshots/evil")
+    assert bad.status_code == 404
+
+    # Missing file returns 404.
+    missing = client.get(f"/api/v1/projects/{project_id}/analyses/{analysis_id}/screenshots/desktop")
+    assert missing.status_code == 404
+
+    # Stored file serves only for matching project+analysis.
+    shot_dir = tmp_path / project_id / analysis_id
+    shot_dir.mkdir(parents=True, exist_ok=True)
+    png_bytes = b"\x89PNG\r\n\x1a\n"
+    (shot_dir / "desktop.png").write_bytes(png_bytes)
+
+    ok = client.get(f"/api/v1/projects/{project_id}/analyses/{analysis_id}/screenshots/desktop")
+    assert ok.status_code == 200
+    assert ok.content == png_bytes
+
+    wrong_project = client.get(
+        f"/api/v1/projects/{other_project_id}/analyses/{analysis_id}/screenshots/desktop"
+    )
+    assert wrong_project.status_code == 404
+

@@ -12,6 +12,8 @@ the run (fixes_applied) — unlimited loops are impossible by construction.
 from __future__ import annotations
 
 import json
+import ntpath
+import os
 import re
 import shutil
 import subprocess
@@ -59,46 +61,286 @@ _SECRET_PATTERNS = [
     re.compile(r"-----BEGIN (RSA |EC )?PRIVATE KEY-----"),
 ]
 
-NODE_AVAILABLE = shutil.which("npm") is not None and shutil.which("npx") is not None
+_ALLOWED_NODE_TOOLS: frozenset[str] = frozenset({"npm", "npx"})
+_WINDOWS_SHIM_EXTENSIONS: tuple[str, ...] = (".cmd", ".bat")
+_WINDOWS_EXEC_EXTENSIONS: tuple[str, ...] = (".cmd", ".bat", ".exe")
+# Allow parentheses in resolved executable paths (e.g. "Program Files (x86)"),
+# because list2cmdline wraps spaced paths in double quotes for cmd.exe.
+_CMD_PATH_UNSAFE_RE = re.compile(r'["&|^<>%!\r\n\x00]')
+_CMD_ARG_UNSAFE_RE = re.compile(r'["&|^<>%!\r\n\x00()]')
+
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+_PROTECTED_DIRS: tuple[Path, ...] = (
+    _REPO_ROOT.resolve(strict=False),
+    (_REPO_ROOT / "apps" / "web").resolve(strict=False),
+    (_REPO_ROOT / "apps" / "api").resolve(strict=False),
+)
+
+
+def _windows_node_fallback_paths(tool: str) -> list[Path]:
+    """Standard Node.js installation locations on Windows."""
+    bases: list[Path] = []
+    for env_key, subpath in (
+        ("ProgramFiles", "nodejs"),
+        ("ProgramFiles(x86)", "nodejs"),
+        ("LocalAppData", os.path.join("Programs", "nodejs")),
+        ("NVM_SYMLINK", ""),
+    ):
+        value = os.environ.get(env_key, "").strip()
+        if not value:
+            continue
+        bases.append(Path(value) / subpath if subpath else Path(value))
+
+    candidates: list[Path] = []
+    for base in bases:
+        for ext in _WINDOWS_SHIM_EXTENSIONS:
+            candidates.append(base / f"{tool}{ext}")
+    return candidates
+
+
+def _resolve_node_executable(tool: str) -> str | None:
+    """Resolve ``npm`` or ``npx`` explicitly for the current platform.
+
+    On Windows, Node.js installs both an extensionless POSIX shell script
+    (``npm``) and a batch shim (``npm.cmd``). CreateProcessW cannot execute
+    bare ``npm`` or the extensionless script — it raises
+    ``[WinError 2] The system cannot find the file specified``. We prefer
+    ``<tool>.cmd`` explicitly, then ``<tool>.bat``, then ``which(<tool>)``
+    only when it resolves to ``.cmd``/``.bat``/``.exe``, and finally standard
+    Windows Node.js install locations. On POSIX we retain normal ``which``.
+    """
+    if tool not in _ALLOWED_NODE_TOOLS:
+        raise ValueError(f"Unsupported toolchain executable: {tool!r}")
+
+    if sys.platform != "win32":
+        return shutil.which(tool)
+
+    for ext in _WINDOWS_SHIM_EXTENSIONS:
+        candidate = shutil.which(f"{tool}{ext}")
+        if candidate and candidate.lower().endswith(ext):
+            return candidate
+
+    candidate = shutil.which(tool)
+    if candidate and candidate.lower().endswith(_WINDOWS_EXEC_EXTENSIONS):
+        return candidate
+
+    for path in _windows_node_fallback_paths(tool):
+        if path.is_file():
+            return str(path)
+
+    return None
+
+
+def _resolve_windows_cmd_exe() -> str:
+    """Resolve cmd.exe safely on Windows without relying on bare ``cmd``."""
+    comspec = os.environ.get("COMSPEC", "").strip()
+    if (
+        comspec
+        and comspec.lower().endswith("cmd.exe")
+        and not _CMD_PATH_UNSAFE_RE.search(comspec)
+        and Path(comspec).is_file()
+    ):
+        return comspec
+    resolved = shutil.which("cmd.exe")
+    if resolved and resolved.lower().endswith("cmd.exe"):
+        return resolved
+    return "cmd.exe"
+
+
+def _node_available() -> bool:
+    """Return True when both npm and npx can be resolved on this host."""
+    return (
+        _resolve_node_executable("npm") is not None
+        and _resolve_node_executable("npx") is not None
+    )
+
+
+NODE_AVAILABLE = _node_available()
+
+
+def _validate_generated_project_dir(
+    root: Path, *, require_package_json: bool = True
+) -> tuple[Path | None, str | None]:
+    """Ensure toolchain commands only ever execute inside a generated project.
+
+    Prevents accidental ``npm install`` / ``npx`` execution in the repository
+    root, ``apps/web``, ``apps/api``, ``GENERATED_ROOT`` itself, or any path
+    escaping ``GENERATED_ROOT`` via ``..`` segments or symlinks.
+    """
+    resolved_root = root.resolve(strict=False)
+    generated_root = code_generator.GENERATED_ROOT.resolve(strict=False)
+
+    if resolved_root in _PROTECTED_DIRS:
+        return (
+            None,
+            f"Refusing to run toolchain command in protected directory: {resolved_root}",
+        )
+    if resolved_root == generated_root or not resolved_root.is_relative_to(
+        generated_root
+    ):
+        return (
+            None,
+            f"Target directory is outside generated projects root ({generated_root}): {resolved_root}",
+        )
+    if not resolved_root.exists() or not resolved_root.is_dir():
+        return (
+            None,
+            f"Generated project directory does not exist or is not a directory: {resolved_root}",
+        )
+
+    if require_package_json:
+        pkg_path = resolved_root / "package.json"
+        if not pkg_path.exists() or not pkg_path.is_file():
+            return None, f"package.json is missing in {resolved_root}"
+        resolved_pkg = pkg_path.resolve(strict=False)
+        if not resolved_pkg.is_relative_to(resolved_root):
+            return (
+                None,
+                f"package.json resolves outside generated project directory: {resolved_pkg}",
+            )
+        try:
+            data = json.loads(resolved_pkg.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            return None, f"package.json could not be read as valid JSON: {exc}"
+        if not isinstance(data, dict):
+            return None, "package.json must contain a JSON object"
+        for section in ("dependencies", "devDependencies", "scripts"):
+            if section in data and not isinstance(data[section], dict):
+                return (
+                    None,
+                    f"package.json field '{section}' must be a JSON object",
+                )
+
+    return resolved_root, None
 
 
 def _spawn_command(args: list[str]) -> list[str]:
-    """Resolve Windows command shims before spawning.
+    """Resolve Windows command shims before spawning with ``shell=False``.
 
     On Windows npm/npx are installed as ``.cmd``/``.bat`` shims, and
-    CreateProcess cannot execute those directly — it fails with
-    ``WinError2: The system cannot find the file specified`` even though
-    ``shutil.which`` finds them (it honours PATHEXT). Wrapping in
-    ``cmd.exe /c`` runs the shim correctly. POSIX and .exe targets are
-    returned unchanged.
+    CreateProcessW cannot execute bare ``npm`` directly — it fails with
+    ``[WinError 2] The system cannot find the file specified`` even though
+    ``shutil.which`` finds them via ``PATHEXT``. Resolve the shim path
+    explicitly and invoke it via ``cmd.exe /d /c`` (``/d`` disables AutoRun
+    registry commands) after rejecting shell metacharacters. POSIX and real
+    ``.exe`` targets are returned unchanged.
     """
-    if sys.platform != "win32" or not args:
-        return args
-    resolved = shutil.which(args[0])
-    if resolved and resolved.lower().endswith((".cmd", ".bat")):
-        return ["cmd", "/c", *args]
-    return args
+    if not args:
+        return []
+    if sys.platform != "win32":
+        return list(args)
+
+    executable = args[0]
+    if executable in _ALLOWED_NODE_TOOLS:
+        resolved = _resolve_node_executable(executable)
+        if resolved is None:
+            raise FileNotFoundError(
+                f"Could not locate {executable}.cmd or {executable} executable on Windows"
+            )
+    else:
+        resolved = shutil.which(executable)
+
+    if resolved and resolved.lower().endswith(_WINDOWS_SHIM_EXTENSIONS):
+        if _CMD_PATH_UNSAFE_RE.search(resolved):
+            raise ValueError(
+                f"Refusing to execute Windows shim path with unsafe characters: {resolved!r}"
+            )
+        for arg in args[1:]:
+            if _CMD_ARG_UNSAFE_RE.search(arg):
+                raise ValueError(
+                    f"Refusing to pass unsafe argument to cmd.exe: {arg!r}"
+                )
+        # Guard against cmd.exe /c quote-stripping when both the shim path
+        # and the final argument contain whitespace and get double-quoted.
+        if (
+            len(args) > 1
+            and any(ch.isspace() for ch in resolved)
+            and any(ch.isspace() for ch in args[-1])
+        ):
+            raise ValueError(
+                f"Refusing ambiguous quoted final argument for cmd.exe: {args[-1]!r}"
+            )
+        return [_resolve_windows_cmd_exe(), "/d", "/c", resolved, *args[1:]]
+
+    return list(args)
+
+
+def _build_subprocess_env(spawn_args: list[str], tool: str) -> dict[str, str] | None:
+    """Ensure the resolved Windows Node.js directory is on PATH if missing."""
+    if sys.platform != "win32" or tool not in _ALLOWED_NODE_TOOLS:
+        return None
+    resolved = spawn_args[3] if len(spawn_args) >= 4 and spawn_args[1:3] == ["/d", "/c"] else _resolve_node_executable(tool)
+    if not resolved:
+        return None
+    tool_dir = ntpath.dirname(resolved)
+    if not tool_dir:
+        return None
+    current_path = os.environ.get("PATH", "")
+    entries = [entry.strip().strip('"').lower() for entry in current_path.split(";") if entry.strip()]
+    if tool_dir.rstrip("\\").lower() in {e.rstrip("\\") for e in entries}:
+        return None
+    env = os.environ.copy()
+    env["PATH"] = f"{tool_dir};{current_path}" if current_path else tool_dir
+    return env
+
+
+def _format_output_tail(stdout: str | bytes | None, stderr: str | bytes | None) -> str:
+    def _to_text(value: str | bytes | None) -> str:
+        if value is None:
+            return ""
+        if isinstance(value, bytes):
+            return value.decode("utf-8", errors="replace")
+        return value
+
+    output = (_to_text(stdout) + _to_text(stderr)).strip()
+    if len(output) > 4000:
+        return output[-4000:]
+    return output
 
 
 def _run_command(
     args: list[str], cwd: Path, timeout: int
 ) -> tuple[bool, str]:
-    """Run a subprocess, returning (ok, tail-of-output)."""
+    """Run an allowlisted toolchain subprocess safely, returning (ok, output)."""
+    if not args or args[0] not in _ALLOWED_NODE_TOOLS:
+        target = args[0] if args else "<empty>"
+        return False, f"Refused disallowed command: {target}"
+
+    resolved_cwd, dir_error = _validate_generated_project_dir(
+        cwd, require_package_json=(args[0] == "npm")
+    )
+    if dir_error is not None or resolved_cwd is None:
+        return False, dir_error or "Invalid generated project directory"
+
+    spawn_args: list[str] = args
     try:
+        spawn_args = _spawn_command(args)
+        env = _build_subprocess_env(spawn_args, args[0])
         proc = subprocess.run(
-            _spawn_command(args),
-            cwd=str(cwd),
+            spawn_args,
+            cwd=str(resolved_cwd),
+            env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
+            shell=False,
+            check=False,
         )
-    except subprocess.TimeoutExpired:
-        return False, f"Command timed out after {timeout}s: {' '.join(args)}"
+    except subprocess.TimeoutExpired as exc:
+        tail = _format_output_tail(exc.stdout, exc.stderr)
+        message = f"Command timed out after {timeout}s: {' '.join(args)}"
+        return False, f"{message}\n{tail}".strip() if tail else message
+    except ValueError as exc:
+        return False, f"Refused unsafe command {' '.join(args)}: {exc}"
     except OSError as exc:
-        return False, f"Could not run {' '.join(args)}: {exc}"
-    output = ((proc.stdout or "") + (proc.stderr or "")).strip()
-    if len(output) > 4000:
-        output = output[-4000:]
+        resolved_note = (
+            f" (resolved: {' '.join(spawn_args)})" if spawn_args != args else ""
+        )
+        return False, f"Could not run {' '.join(args)}{resolved_note}: {exc}"
+
+    output = _format_output_tail(proc.stdout, proc.stderr)
     return proc.returncode == 0, output
 
 
@@ -379,7 +621,23 @@ def _check_dependencies(root: Path) -> dict[str, Any]:
     import time
 
     started = time.time()
-    if not NODE_AVAILABLE:
+    resolved_root, error = _validate_generated_project_dir(
+        root, require_package_json=True
+    )
+    if error is not None or resolved_root is None:
+        return _check(
+            "dependencies",
+            "Dependencies installed",
+            "failed",
+            "Generated project validation failed before npm install",
+            started,
+            details=error,
+            suggestion=(
+                "Ensure the generated project directory exists under "
+                "apps/api/data/generated/ with a valid package.json, then re-run QA."
+            ),
+        )
+    if _resolve_node_executable("npm") is None:
         return _check(
             "dependencies",
             "Dependencies installed",
@@ -388,7 +646,7 @@ def _check_dependencies(root: Path) -> dict[str, Any]:
             started,
             suggestion="Install Node.js to enable dependency, type-check and build checks.",
         )
-    if (root / "node_modules").exists():
+    if (resolved_root / "node_modules").is_dir():
         return _check(
             "dependencies",
             "Dependencies installed",
@@ -398,7 +656,7 @@ def _check_dependencies(root: Path) -> dict[str, Any]:
         )
     ok, output = _run_command(
         ["npm", "install", "--no-audit", "--no-fund"],
-        root,
+        resolved_root,
         TIMEOUT_INSTALL_SECONDS,
     )
     if ok:
@@ -424,16 +682,25 @@ def _check_typecheck(root: Path) -> dict[str, Any]:
     import time
 
     started = time.time()
-    if not NODE_AVAILABLE or not (root / "node_modules").exists():
+    resolved_root, error = _validate_generated_project_dir(
+        root, require_package_json=True
+    )
+    if (
+        error is not None
+        or resolved_root is None
+        or _resolve_node_executable("npx") is None
+        or not (resolved_root / "node_modules").is_dir()
+    ):
         return _check(
             "typecheck",
             "TypeScript type check",
             "skipped",
             "Skipped — dependencies or Node.js toolchain unavailable",
             started,
+            details=error,
         )
     ok, output = _run_command(
-        ["npx", "tsc", "--noEmit"], root, TIMEOUT_TYPECHECK_SECONDS
+        ["npx", "tsc", "--noEmit"], resolved_root, TIMEOUT_TYPECHECK_SECONDS
     )
     if ok:
         return _check(
@@ -462,16 +729,25 @@ def _check_build(root: Path) -> dict[str, Any]:
     import time
 
     started = time.time()
-    if not NODE_AVAILABLE or not (root / "node_modules").exists():
+    resolved_root, error = _validate_generated_project_dir(
+        root, require_package_json=True
+    )
+    if (
+        error is not None
+        or resolved_root is None
+        or _resolve_node_executable("npx") is None
+        or not (resolved_root / "node_modules").is_dir()
+    ):
         return _check(
             "build",
             "Production build",
             "skipped",
             "Skipped — dependencies or Node.js toolchain unavailable",
             started,
+            details=error,
         )
     ok, output = _run_command(
-        ["npx", "vite", "build"], root, TIMEOUT_BUILD_SECONDS
+        ["npx", "vite", "build"], resolved_root, TIMEOUT_BUILD_SECONDS
     )
     if ok:
         return _check(

@@ -317,3 +317,88 @@ def test_payload_excludes_analysis_newer_than_manifest(client: TestClient):
     by_id = {c["id"]: c for c in report["checks"]}
     freshness = by_id.get("design_matches_latest_analysis")
     assert freshness is not None and freshness["status"] == "warning", freshness
+
+
+def test_figma_connection_status_fields(client: TestClient, token_client: TestClient, monkeypatch):
+    missing = client.get("/api/v1/figma/connection").json()
+    assert missing["status"] == "not_configured"
+    assert missing["configured"] is False
+
+    monkeypatch.setattr(
+        figma_service,
+        "get_connection",
+        lambda token: {"handle": "designer", "email": "d@example.test", "id": "1"},
+    )
+    connected = token_client.get("/api/v1/figma/connection").json()
+    assert connected["status"] == "connected"
+    assert connected["configured"] is True
+    assert "figd_test_token" not in str(connected)
+
+
+def test_figma_service_rejects_401_and_invalid_file_key(monkeypatch):
+    import httpx
+
+    def fake_get(url, **kwargs):
+        return httpx.Response(401, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(figma_service.httpx, "get", fake_get)
+    with pytest.raises(figma_service.FigmaApiError) as exc_info:
+        figma_service.get_connection("figd_bad")
+    assert exc_info.value.status_code == 401
+    assert "figd_bad" not in str(exc_info.value)
+
+    with pytest.raises(figma_service.FigmaApiError) as key_err:
+        figma_service.get_file_metadata("figd_bad", "../../etc/passwd")
+    assert key_err.value.status_code == 400
+
+
+def test_figma_generation_report_roundtrip(client: TestClient, monkeypatch, tmp_path):
+    from app.api.routes import figma as figma_routes
+
+    monkeypatch.setattr(figma_routes, "FIGMA_REPORT_DIR", tmp_path)
+    unknown = client.get("/api/v1/projects/00000000-0000-4000-8000-000000000000/figma/report")
+    assert unknown.status_code == 404
+
+    project_id = _create_project(client)
+    before = client.get(f"/api/v1/projects/{project_id}/figma/report")
+    assert before.status_code == 200
+    assert before.json() is None
+
+    payload = {
+        "status": "completed",
+        "manifest_version": 2,
+        "file_name": "Destination File",
+        "page_name": "PixelPilot — Northstar (v2)",
+        "page_id": "10:1",
+        "frames_created": [
+            {"name": "Home", "width": 1440, "height": 900, "node_id": "10:2", "sections_created": 3, "auto_layout_applied": True},
+            {"name": "Home · Tablet", "width": 768, "height": 1100, "node_id": "10:3", "sections_created": 3, "auto_layout_applied": True},
+            {"name": "Home · Mobile", "width": 390, "height": 1500, "node_id": "10:4", "sections_created": 3, "auto_layout_applied": True},
+        ],
+        "sections_created": 9,
+        "components_created": 2,
+        "instances_created": 6,
+        "nodes_created": 42,
+        "auto_layout_status": "applied",
+        "duration_ms": 412,
+        "failed_operations": [],
+        "skipped_operations": [],
+        "warnings": [],
+        "error_message": None,
+    }
+    saved = client.post(f"/api/v1/projects/{project_id}/figma/report", json=payload)
+    assert saved.status_code == 201, saved.text
+    body = saved.json()
+    assert body["project_id"] == project_id
+    assert body["source"] == "figma_desktop_plugin"
+    assert len(body["frames_created"]) == 3
+    assert body["duration_ms"] == 412
+
+    fetched = client.get(f"/api/v1/projects/{project_id}/figma/report")
+    assert fetched.status_code == 200
+    assert fetched.json()["page_name"] == "PixelPilot — Northstar (v2)"
+
+    # Invalid report status rejected cleanly.
+    bad = client.post(f"/api/v1/projects/{project_id}/figma/report", json={"status": "fake"})
+    assert bad.status_code == 422
+

@@ -3,10 +3,12 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ProjectNotFoundError
 from app.db.database import get_db
+from app.services.website_analyzer import ANALYSIS_SCREENSHOT_DIR
 from app.models.analysis import Analysis
 from app.models.project import Project
 from app.schemas.analysis import AnalysisCreateRequest, AnalysisResponse
@@ -234,3 +236,39 @@ def retry_analysis(
     session.expire_all()
     analysis = _load_scoped_analysis(session, project_id, analysis_id)
     return _to_response(analysis)
+
+
+_ALLOWED_ANALYSIS_VIEWPORTS = frozenset({"desktop", "tablet", "mobile"})
+
+
+@router.get(
+    "/{project_id}/analyses/{analysis_id}/screenshots/{viewport}",
+    responses={
+        **ERROR_RESPONSES,
+        404: {"model": ErrorResponse, "description": "Screenshot not found"},
+    },
+    summary="Serve a browser-captured analysis viewport screenshot",
+)
+def serve_analysis_screenshot(
+    project_id: UUID,
+    analysis_id: UUID,
+    viewport: str,
+    session: Session = Depends(get_db),
+) -> FileResponse:
+    if viewport not in _ALLOWED_ANALYSIS_VIEWPORTS:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Unknown viewport screenshot.",
+        )
+    _load_scoped_analysis(session, project_id, analysis_id)
+    base = ANALYSIS_SCREENSHOT_DIR.resolve(strict=False)
+    target = (base / str(project_id) / str(analysis_id) / f"{viewport}.png").resolve(
+        strict=False
+    )
+    if not target.is_relative_to(base) or not target.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Viewport screenshot not found.",
+        )
+    return FileResponse(target, media_type="image/png", filename=f"{viewport}.png")
+

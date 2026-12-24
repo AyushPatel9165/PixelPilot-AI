@@ -1,15 +1,16 @@
 # PixelPilot Figma plugin
 
 Figma's REST API is **read-only** — it cannot create or edit nodes in a
-file. Real generation therefore ships as a loadable development plugin
-that builds the design from PixelPilot's payload endpoint as editable
-frames (headings, body copy, buttons, colour swatches, type specimen).
+file. Real generation therefore runs inside **Figma Desktop** through this
+development plugin: it fetches PixelPilot's payload endpoint, validates
+the schema, creates a new uniquely named page (never modifying or deleting
+existing user pages), and builds editable native Figma nodes.
 
 ## Install (one time, per machine)
 
-1. Open the **Figma desktop app** (plugins cannot be imported in the
-   browser).
-2. Open any file (the PixelPilot file or a scratch file).
+1. Open the **Figma desktop app** (development plugins cannot be imported
+   in the browser).
+2. Open your destination Figma Design file.
 3. Menu → **Plugins → Development → Import plugin from manifest…**
 4. Select `figma-plugin/manifest.json` from this repository.
 
@@ -17,58 +18,43 @@ The plugin now appears under **Plugins → Development → PixelPilot Import**.
 
 ## Use
 
-1. Run the PixelPilot pipeline (or generate analysis + design system) so
-   a manifest exists, e.g. `POST /api/v1/projects/{id}/pipeline` with
-   `mode: "fixture"`, or use an existing project.
-2. In Figma: **Plugins → Development → PixelPilot Import**.
-3. Paste the **Project ID** (shown in the app URL:
-   `.../projects/<id>/overview`), keep the API base as
-   `http://localhost:8000` (change it if the API runs elsewhere).
-4. Click **Fetch & build frames**.
+1. Run Website Analysis and generate the Design System (or run the
+   pipeline) so the project has a manifest.
+2. In Figma Desktop: **Plugins → Development → PixelPilot Import**.
+3. Paste the **Project ID** (UUID from `.../projects/<id>/figma`), keep
+   the API base as `http://localhost:8000` (or `http://127.0.0.1:8000`).
+4. Click **Fetch payload & build frames**.
 
-The plugin calls `GET /api/v1/projects/{id}/figma/payload`, creates a new
-page named `PixelPilot — <project>`, and builds one 1440px frame per
-manifest frame containing:
+The plugin:
 
-- the project name as a brand eyebrow,
-- every section heading + the body copy captured by website analysis,
-- action buttons (labels from the analysis, fallback to manifest
-  components),
-- a swatch strip of the manifest colour tokens,
-- a typography specimen using the manifest font family.
+- calls `GET /api/v1/projects/{id}/figma/payload` (with 15s timeout),
+- validates `schema === "pixelpilot.figma-payload/1"`, `project.id`,
+  `manifest_version`, and frame definitions,
+- creates a new uniquely named page (`PixelPilot — <project> (v<version>)`,
+  appending `— run N` on retries so existing pages are never overwritten),
+- builds reusable **Button components** (`figma.createComponent()`) and
+  instances inside sections when supported by the Plugin API,
+- builds responsive **Desktop (1440px), Tablet (768px), and Mobile (390px)**
+  frames with adaptive padding and vertical Auto Layout,
+- renders headings, analysis body copy, colour token swatches (with hex
+  labels), and a typography specimen,
+- stays open to display the actual generation report (page name, created
+  frames & widths, sections, nodes, components, instances, Auto Layout
+  status, skipped/failed operations, warnings, measured duration),
+- best-effort posts the report to `POST /api/v1/projects/{id}/figma/report`
+  so the web workspace displays real verified results instead of demo data.
 
-Everything lands as native, editable Figma nodes — select any text or
-rectangle and edit it like a hand-made design.
+## Auto bridge (optional)
 
-## Auto bridge — zero clicks per project
-
-Tick **Auto-render new projects (bridge)** in the plugin panel (keep the
-plugin open). The plugin then polls the stateless feed every5 seconds:
-
-```
-GET /api/v1/figma/bridge/feed?since=<last-rendered-key>
-```
-
-- The feed returns the newest manifest-backed payload with a
-  `key` (`project_id:manifest_version`) — but only once the project's
-  **delivery validation checklist passes** (analysis → manifest →
-  tokens → payload → frame dimensions → code → QA). Until then the
-  response carries `validation: "failed"` and no payload, so Figma
-  only ever receives validated, well-formed output.
-- When the key differs from the last render (stored in the file's root
-  plugin data), the plugin builds the frames and stores the new key —
-  so nothing is ever rendered twice, even across plugin restarts.
-- Manual **Fetch & build frames** imports record the key too, so Auto
-  will not repeat a project you already imported by hand.
-
-Workflow: install once → tick Auto → use PixelPilot normally; every
-completed project appears in Figma on its own.
+Tick **Auto-render validated projects (bridge)** to poll
+`GET /api/v1/figma/bridge/feed?since=<last-rendered-key>` every 5 seconds.
+The plugin only renders when `validation === "passed"`, `has_update === true`,
+and the payload passes schema validation.
 
 ## Security notes
 
-- The plugin manifest allows network access **only** to
-  `http://localhost:8000` / `http://127.0.0.1:8000` (the local API).
-- No API token is embedded: the payload endpoint serves generated design
-  data only, never credentials.
-- `manifest.json` `id` is a local development id — it is not published to
-  the Figma Community.
+- `manifest.json` allows network access **only** to
+  `http://localhost:8000` and `http://127.0.0.1:8000`.
+- No API token is embedded or accepted by the plugin.
+- Local REST API verification (`FIGMA_API_TOKEN`) is optional and does not
+  block local Plugin API generation.

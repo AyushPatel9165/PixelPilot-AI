@@ -101,6 +101,21 @@ function stageVisual(status: ApiPipelineStage['status'] | 'idle') {
   }
 }
 
+function formatSourceType(sourceType?: string | null): string {
+  switch (sourceType) {
+    case 'github_profile':
+      return 'GitHub profile'
+    case 'github_repository':
+      return 'GitHub repository'
+    case 'github_organization':
+      return 'GitHub organization'
+    case 'unsupported':
+      return 'Unsupported / inaccessible'
+    default:
+      return 'Website'
+  }
+}
+
 function checkVisual(status: ValidationCheck['status']) {
   switch (status) {
     case 'passed':
@@ -117,6 +132,15 @@ function checkVisual(status: ValidationCheck['status']) {
           aria-hidden="true"
           size={17}
           className="shrink-0 text-amber-600 dark:text-amber-400"
+        />
+      )
+    case 'skipped':
+    case 'unverified':
+      return (
+        <Circle
+          aria-hidden="true"
+          size={17}
+          className="shrink-0 text-muted"
         />
       )
     default:
@@ -144,6 +168,18 @@ function checkBadge(status: ValidationCheck['status']) {
           Warning
         </span>
       )
+    case 'skipped':
+      return (
+        <span className="inline-flex items-center rounded-full border border-border bg-canvas px-2.5 py-0.5 text-[11px] font-semibold text-muted">
+          Skipped
+        </span>
+      )
+    case 'unverified':
+      return (
+        <span className="inline-flex items-center rounded-full border border-border bg-canvas px-2.5 py-0.5 text-[11px] font-semibold text-muted">
+          Unverified
+        </span>
+      )
     default:
       return (
         <span className="inline-flex items-center rounded-full border border-red-300 bg-red-50 px-2.5 py-0.5 text-[11px] font-semibold text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
@@ -154,25 +190,50 @@ function checkBadge(status: ValidationCheck['status']) {
 }
 
 function ValidationTable({ report }: { report: DesignValidation }) {
-  const allPassed = report.status === 'passed'
+  const isPassed = report.status === 'passed'
+  const isWarning = report.status === 'completed_with_warnings'
+  const skipped = report.summary.skipped ?? 0
+  const unverified = report.summary.unverified ?? 0
+  const failingChecks = report.checks.filter((check) => check.status === 'failed')
+
+  const headerTone = isPassed
+    ? 'border-green-200 bg-green-50 dark:border-green-900 dark:bg-green-950/30'
+    : isWarning
+      ? 'border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/30'
+      : 'border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/30'
+
+  const titleTone = isPassed
+    ? 'text-green-900 dark:text-green-200'
+    : isWarning
+      ? 'text-amber-900 dark:text-amber-200'
+      : 'text-red-900 dark:text-red-200'
+
+  const titleText = isPassed
+    ? 'Delivery passed every check'
+    : isWarning
+      ? 'Delivery completed with warnings'
+      : 'Delivery has failing checks'
+
   return (
     <section
       aria-label="Design validation"
       className="overflow-hidden rounded-card border border-border bg-surface shadow-card"
     >
       <div
-        className={`flex flex-wrap items-center justify-between gap-3 border-b px-6 py-4 ${
-          allPassed
-            ? 'border-green-200 bg-green-50 dark:border-green-900 dark:bg-green-950/30'
-            : 'border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/30'
-        }`}
+        className={`flex flex-wrap items-center justify-between gap-3 border-b px-6 py-4 ${headerTone}`}
       >
         <div className="flex items-center gap-2.5">
-          {allPassed ? (
+          {isPassed ? (
             <CheckCircle2
               aria-hidden="true"
               size={20}
               className="text-green-700 dark:text-green-400"
+            />
+          ) : isWarning ? (
+            <AlertTriangle
+              aria-hidden="true"
+              size={20}
+              className="text-amber-700 dark:text-amber-400"
             />
           ) : (
             <AlertCircle
@@ -182,28 +243,47 @@ function ValidationTable({ report }: { report: DesignValidation }) {
             />
           )}
           <div>
-            <p
-              className={`text-sm font-semibold ${
-                allPassed
-                  ? 'text-green-900 dark:text-green-200'
-                  : 'text-red-900 dark:text-red-200'
-              }`}
-            >
-              {allPassed
-                ? 'Delivery passed every check'
-                : 'Delivery has failing checks'}
-            </p>
+            <p className={`text-sm font-semibold ${titleTone}`}>{titleText}</p>
             <p className="text-xs text-muted">
-              {report.summary.passed} passed · {report.summary.warning}{' '}
-              warning(s) · {report.summary.failed} failed of{' '}
+              Delivery scope: {report.summary.passed} passed ·{' '}
+              {report.summary.warning} warning(s) · {report.summary.failed}{' '}
+              failed · {skipped} skipped · {unverified} unverified of{' '}
               {report.summary.total} checks
             </p>
+            {report.qa_summary && (
+              <p className="mt-0.5 text-xs text-muted">
+                QA scope (generated app): {report.qa_summary.passed}/
+                {report.qa_summary.total} passed · {report.qa_summary.failed}{' '}
+                failed · {report.qa_summary.skipped} skipped
+                {report.qa_summary.fix_attempts
+                  ? ` · ${report.qa_summary.fix_attempts} auto-fix attempt(s)`
+                  : ''}
+              </p>
+            )}
           </div>
         </div>
         <span className="text-xs text-muted">
           {new Date(report.generated_at).toLocaleString()}
         </span>
       </div>
+
+      {failingChecks.length > 0 && (
+        <div
+          role="alert"
+          className="border-b border-red-200 bg-red-50/60 px-6 py-3 text-xs text-red-900 dark:border-red-900 dark:bg-red-950/20 dark:text-red-200"
+        >
+          <p className="font-semibold">Action required:</p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-4">
+            {failingChecks.map((check) => (
+              <li key={check.id}>
+                <span className="font-medium">{check.label}:</span>{' '}
+                {check.detail}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <ul className="divide-y divide-border">
         {report.checks.map((check) => (
           <li
@@ -282,6 +362,14 @@ export function AgentPage() {
           setValidation(report)
           setPhase('done')
         } else if (latest.status === 'failed') {
+          if (latest.error_code === 'DeliveryValidationFailed') {
+            try {
+              const report = await getDesignValidation(run!.project_id)
+              if (!cancelled) setValidation(report)
+            } catch {
+              // Fall back to pipeline error_message alone if validation cannot be loaded.
+            }
+          }
           if (cancelled) return
           setError(
             latest.error_message ??
@@ -322,6 +410,25 @@ export function AgentPage() {
   const currentStage = pipeline?.stage ?? null
   const stageStatus = (key: PipelineStageName) =>
     pipeline?.stages.find((entry) => entry.stage === key)?.status ?? 'idle'
+
+  const sourceType =
+    validation?.source_classification?.source_type ?? run?.source_type ?? null
+  const sourceIdentity =
+    validation?.source_classification?.identity ?? run?.source_identity ?? null
+  const canonicalUrl =
+    validation?.source_classification?.canonical_url ??
+    run?.canonical_url ??
+    run?.website_url ??
+    null
+  const sourceNote =
+    validation?.source_classification?.note ?? run?.source_note ?? null
+
+  const codeCheck = validation?.checks.find(
+    (check) => check.id === 'code_generated',
+  )
+  const codeGeneratedOk = codeCheck ? codeCheck.status !== 'failed' : false
+  const canDownloadBundle =
+    validation !== null && validation.status !== 'failed' && codeGeneratedOk
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -423,14 +530,21 @@ export function AgentPage() {
                 Agent working on “{run.name}”
               </p>
               <a
-                href={run.website_url}
+                href={canonicalUrl ?? run.website_url}
                 target="_blank"
                 rel="noreferrer"
                 className="mt-0.5 inline-flex items-center gap-1 text-xs text-muted hover:text-foreground"
               >
-                {run.website_url}
+                {canonicalUrl ?? run.website_url}
                 <ExternalLink aria-hidden="true" size={11} />
               </a>
+              <p className="mt-1 text-xs text-muted">
+                Source type: {formatSourceType(sourceType)}
+                {sourceIdentity ? ` · ${sourceIdentity}` : ''}
+              </p>
+              {sourceNote && (
+                <p className="mt-0.5 text-xs text-muted">{sourceNote}</p>
+              )}
             </div>
             <span className="inline-flex items-center rounded-full border border-primary/30 bg-primary-subtle px-3 py-1 text-[11px] font-semibold text-primary">
               {run.mode.replace('_', ' ')}
@@ -488,40 +602,63 @@ export function AgentPage() {
 
       {/* ── Failed run ── */}
       {phase === 'failed' && run && (
-        <section className="rounded-card border border-border bg-surface p-6 shadow-card">
-          <div className="flex items-start gap-3">
-            <XCircle
-              aria-hidden="true"
-              size={20}
-              className="mt-0.5 shrink-0 text-red-600 dark:text-red-400"
-            />
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-foreground">
-                The run stopped before delivery
-              </p>
-              <p className="mt-1 text-sm text-muted">
-                {error ?? 'The pipeline reported a failure.'} You can retry with
-                the same reference — partial results stay in the project.
-              </p>
-              <div className="mt-4 flex flex-wrap gap-2.5">
-                <button
-                  type="button"
-                  onClick={reset}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-control bg-primary px-4 text-sm font-semibold text-white transition-colors hover:bg-primary-hover dark:text-[#192233]"
-                >
-                  <RotateCcw aria-hidden="true" size={14} />
-                  Try again
-                </button>
-                <Link
-                  to={`/projects/${run.project_id}`}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-control border border-border px-4 text-sm font-medium text-foreground transition-colors hover:bg-canvas"
-                >
-                  Open project
-                </Link>
+        <>
+          <section className="rounded-card border border-border bg-surface p-6 shadow-card">
+            <div className="flex items-start gap-3">
+              <XCircle
+                aria-hidden="true"
+                size={20}
+                className="mt-0.5 shrink-0 text-red-600 dark:text-red-400"
+              />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-red-900 dark:text-red-200">
+                  {validation
+                    ? `Delivery FAILED for “${run.name}”`
+                    : 'The run stopped before delivery'}
+                </p>
+                <p className="mt-1 text-xs text-muted">
+                  {canonicalUrl ?? run.website_url} · {formatSourceType(sourceType)}
+                  {sourceIdentity ? ` (${sourceIdentity})` : ''} · mode{' '}
+                  {run.mode.replace('_', ' ')}
+                </p>
+                {sourceNote && (
+                  <p className="mt-0.5 text-xs text-muted">{sourceNote}</p>
+                )}
+                <p className="mt-2 text-sm text-muted">
+                  {error ?? 'The pipeline reported a failure.'} Partial results
+                  stay in the project for inspection.
+                </p>
+                <div className="mt-4 flex flex-wrap gap-2.5">
+                  <button
+                    type="button"
+                    disabled
+                    title="Bundle download is disabled while delivery validation is failing."
+                    className="inline-flex h-9 cursor-not-allowed items-center gap-1.5 rounded-control border border-border bg-canvas px-4 text-sm font-semibold text-muted opacity-70"
+                  >
+                    <Download aria-hidden="true" size={14} />
+                    Bundle unavailable
+                  </button>
+                  <button
+                    type="button"
+                    onClick={reset}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-control bg-primary px-4 text-sm font-semibold text-white transition-colors hover:bg-primary-hover dark:text-[#192233]"
+                  >
+                    <RotateCcw aria-hidden="true" size={14} />
+                    Try again
+                  </button>
+                  <Link
+                    to={`/projects/${run.project_id}`}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-control border border-border px-4 text-sm font-medium text-foreground transition-colors hover:bg-canvas"
+                  >
+                    Open project
+                  </Link>
+                </div>
               </div>
             </div>
-          </div>
-        </section>
+          </section>
+
+          {validation && <ValidationTable report={validation} />}
+        </>
       )}
 
       {/* ── Delivery report ── */}
@@ -530,28 +667,71 @@ export function AgentPage() {
           <section className="rounded-card border border-border bg-surface p-6 shadow-card">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                  <CheckCircle2
-                    aria-hidden="true"
-                    size={16}
-                    className="text-green-600 dark:text-green-400"
-                  />
-                  Pipeline completed for “{run.name}”
+                <p
+                  className={`flex items-center gap-2 text-sm font-semibold ${
+                    validation.status === 'passed'
+                      ? 'text-green-900 dark:text-green-200'
+                      : validation.status === 'completed_with_warnings'
+                        ? 'text-amber-900 dark:text-amber-200'
+                        : 'text-red-900 dark:text-red-200'
+                  }`}
+                >
+                  {validation.status === 'passed' ? (
+                    <CheckCircle2
+                      aria-hidden="true"
+                      size={16}
+                      className="text-green-600 dark:text-green-400"
+                    />
+                  ) : validation.status === 'completed_with_warnings' ? (
+                    <AlertTriangle
+                      aria-hidden="true"
+                      size={16}
+                      className="text-amber-600 dark:text-amber-400"
+                    />
+                  ) : (
+                    <XCircle
+                      aria-hidden="true"
+                      size={16}
+                      className="text-red-600 dark:text-red-400"
+                    />
+                  )}
+                  {validation.status === 'passed'
+                    ? `Delivery passed for “${run.name}”`
+                    : validation.status === 'completed_with_warnings'
+                      ? `Completed with warnings for “${run.name}”`
+                      : `Delivery FAILED for “${run.name}”`}
                 </p>
                 <p className="mt-1 text-xs text-muted">
-                  {run.website_url} · mode {run.mode.replace('_', ' ')}
+                  {canonicalUrl ?? run.website_url} · {formatSourceType(sourceType)}
+                  {sourceIdentity ? ` (${sourceIdentity})` : ''} · mode{' '}
+                  {run.mode.replace('_', ' ')}
                 </p>
+                {sourceNote && (
+                  <p className="mt-0.5 text-xs text-muted">{sourceNote}</p>
+                )}
               </div>
               <div className="flex flex-wrap gap-2.5">
-                <a
-                  href={apiFileUrl(
-                    `/api/v1/projects/${run.project_id}/export/agent.zip`,
-                  )}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-control bg-primary px-4 text-sm font-semibold text-white transition-colors hover:bg-primary-hover dark:text-[#192233]"
-                >
-                  <Download aria-hidden="true" size={14} />
-                  Download bundle
-                </a>
+                {canDownloadBundle ? (
+                  <a
+                    href={apiFileUrl(
+                      `/api/v1/projects/${run.project_id}/export/agent.zip`,
+                    )}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-control bg-primary px-4 text-sm font-semibold text-white transition-colors hover:bg-primary-hover dark:text-[#192233]"
+                  >
+                    <Download aria-hidden="true" size={14} />
+                    Download bundle
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    disabled
+                    title="Bundle download is disabled while required delivery checks are failing."
+                    className="inline-flex h-9 cursor-not-allowed items-center gap-1.5 rounded-control border border-border bg-canvas px-4 text-sm font-semibold text-muted opacity-70"
+                  >
+                    <Download aria-hidden="true" size={14} />
+                    Bundle unavailable
+                  </button>
+                )}
                 <Link
                   to={`/projects/${run.project_id}`}
                   className="inline-flex h-9 items-center gap-1.5 rounded-control border border-border px-4 text-sm font-medium text-foreground transition-colors hover:bg-canvas"

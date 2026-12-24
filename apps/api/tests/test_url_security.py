@@ -16,6 +16,9 @@ from app.services.url_security import get_hostname, is_safe_url
         "http://224.0.0.1/",
         "http://[::1]/",
         "http://[::ffff:127.0.0.1]/",
+        "http://sub.localhost/",
+        "http://0.0.0.0/",
+        "https://user:pass@example.com/",
     ],
 )
 def test_blocks_private_and_special_addresses(url: str) -> None:

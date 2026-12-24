@@ -31,3 +31,7 @@ class AgentRunRead(BaseModel):
     website_url: str
     mode: str = "restricted_live"
     pipeline_run_id: UUID
+    source_type: str | None = None
+    canonical_url: str | None = None
+    source_identity: str | None = None
+    source_note: str | None = None

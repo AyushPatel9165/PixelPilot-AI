@@ -87,6 +87,9 @@ def test_payload_structure_after_pipeline(client: TestClient) -> None:
     assert {"color/background", "color/text", "color/brand"} <= color_names
     for entry in payload["tokens"]["colors"]:
         assert entry["value"].startswith("#")
+    assert payload["tokens"]["font_provenance"] in ("observed", "inferred", "unavailable")
+    assert isinstance(payload["tokens"]["inferred_fields"], list)
+    assert isinstance(payload["warnings"], list)
 
     # At least one frame carrying analysis-derived sections.
     frames = payload["frames"]

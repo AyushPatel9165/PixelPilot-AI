@@ -1,52 +1,69 @@
 /**
- * PixelPilot Import — Figma dev plugin.
+ * PixelPilot Import — Figma Desktop development plugin.
  *
- * Figma's REST API is read-only, so real file generation happens through
- * this plugin: it fetches GET /api/v1/projects/{id}/figma/payload from
- * the local PixelPilot API and builds editable frames (sections, copy,
- * buttons, colour swatches, type specimen) inside the current file.
- *
- * Load it once per machine via
- * Figma desktop → Plugins → Development → Import plugin from manifest…
- * (see figma-plugin/README.md for the full walkthrough).
+ * Figma's REST API is read-only, so real file generation runs inside Figma
+ * Desktop through this plugin: it fetches
+ *   GET /api/v1/projects/{id}/figma/payload
+ * validates the payload schema, creates a new uniquely named page (never
+ * modifying or deleting existing user pages), builds editable native Figma
+ * nodes (Desktop 1440px, Tablet 768px, Mobile 390px frames, sections,
+ * typography specimens, colour token swatches, and reusable button
+ * components/instances with Auto Layout), and reports the actual result back
+ * to the plugin UI and (best-effort) POST /api/v1/projects/{id}/figma/report.
  */
 
 const DEFAULT_BASE = "http://localhost:8000";
+const EXPECTED_SCHEMA = "pixelpilot.figma-payload/1";
+const FETCH_TIMEOUT_MS = 15000;
+const BRIDGE_KEY = "pixelpilot_bridge_key";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const LOCAL_BASE_RE = /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$/i;
 
 const UI_HTML = `
-<div style="font-family: Inter, sans-serif; padding: 14px; background: #0b1220; color: #e2e8f0; height: 100%; box-sizing: border-box;">
-  <div style="font-size: 13px; font-weight: 600; margin-bottom: 4px;">PixelPilot Import</div>
-  <div style="font-size: 11px; color: #94a3b8; margin-bottom: 10px;">
-    Fetches the generated design from your local API and builds frames in this file.
+<div style="font-family: Inter, system-ui, sans-serif; padding: 14px; background: #0b1220; color: #e2e8f0; min-height: 100%; box-sizing: border-box;">
+  <div style="font-size: 13px; font-weight: 700; margin-bottom: 4px;">PixelPilot Import</div>
+  <div style="font-size: 11px; color: #94a3b8; margin-bottom: 10px; line-height: 1.4;">
+    Fetches your project's manifest payload and creates editable native frames on a new page in this Figma file.
   </div>
-  <label style="font-size: 11px; color: #94a3b8;">Project ID</label>
-  <input id="pid" type="text" placeholder="22cec8c0-64db-400b-8a45-..."
+  <label for="pid" style="font-size: 11px; color: #cbd5e1;">Project ID (UUID)</label>
+  <input id="pid" type="text" placeholder="e.g. 22cec8c0-64db-400b-8a45-..."
     style="width: 100%; box-sizing: border-box; margin: 4px 0 8px; padding: 7px 8px; border-radius: 6px; border: 1px solid #334155; background: #111827; color: #e2e8f0; font-size: 12px;" />
-  <label style="font-size: 11px; color: #94a3b8;">API base (optional)</label>
+  <label for="base" style="font-size: 11px; color: #cbd5e1;">Backend API base (local only)</label>
   <input id="base" type="text" value="${DEFAULT_BASE}"
     style="width: 100%; box-sizing: border-box; margin: 4px 0 10px; padding: 7px 8px; border-radius: 6px; border: 1px solid #334155; background: #111827; color: #e2e8f0; font-size: 12px;" />
   <button id="go"
-    style="width: 100%; padding: 9px; border: 0; border-radius: 6px; background: #2563eb; color: #fff; font-size: 13px; font-weight: 600; cursor: pointer;">
-    Fetch &amp; build frames
+    style="width: 100%; padding: 9px; border: 0; border-radius: 6px; background: #2563eb; color: #fff; font-size: 12px; font-weight: 600; cursor: pointer;">
+    Fetch payload &amp; build frames
   </button>
   <div style="display: flex; align-items: center; gap: 6px; margin-top: 10px;">
     <input id="auto" type="checkbox" style="accent-color: #2563eb;" />
     <label for="auto" style="font-size: 11px; color: #94a3b8; cursor: pointer;">
-      Auto-render new projects (bridge)
+      Auto-render validated projects (bridge)
     </label>
   </div>
-  <div id="autostatus" style="margin-top: 6px; font-size: 11px; color: #64748b;">
-    Auto: off
-  </div>
-  <div id="err" style="display: none; margin-top: 8px; font-size: 11px; color: #f87171; white-space: pre-wrap;"></div>
+  <div id="status" style="margin-top: 8px; font-size: 11px; color: #94a3b8;">Ready</div>
+  <div id="autostatus" style="margin-top: 4px; font-size: 11px; color: #64748b;">Auto: off</div>
+  <div id="err" style="display: none; margin-top: 8px; padding: 8px; border-radius: 6px; background: #3b1219; border: 1px solid #7f1d1d; font-size: 11px; color: #fecaca; white-space: pre-wrap;"></div>
+  <div id="report" style="display: none; margin-top: 8px; padding: 8px; border-radius: 6px; background: #0f291e; border: 1px solid #166534; font-size: 11px; color: #bbf7d0; white-space: pre-wrap;"></div>
   <script>
-    document.getElementById("go").onclick = function () {
+    var goBtn = document.getElementById("go");
+    var errEl = document.getElementById("err");
+    var reportEl = document.getElementById("report");
+    var statusEl = document.getElementById("status");
+    goBtn.onclick = function () {
       var pid = document.getElementById("pid").value.trim();
       var base = document.getElementById("base").value.trim() || "${DEFAULT_BASE}";
-      var err = document.getElementById("err");
-      err.style.display = "none";
-      if (!pid) { err.textContent = "Project ID is required."; err.style.display = "block"; return; }
-      parent.postMessage({ pluginMessage: { type: "import", url: base.replace(/\\/$/, "") + "/api/v1/projects/" + encodeURIComponent(pid) + "/figma/payload" } }, "*");
+      errEl.style.display = "none";
+      reportEl.style.display = "none";
+      if (!pid) {
+        errEl.textContent = "Project ID is required.";
+        errEl.style.display = "block";
+        return;
+      }
+      goBtn.disabled = true;
+      goBtn.textContent = "Building…";
+      statusEl.textContent = "Fetching payload…";
+      parent.postMessage({ pluginMessage: { type: "import", projectId: pid, base: base } }, "*");
     };
     document.getElementById("auto").onchange = function () {
       var base = document.getElementById("base").value.trim() || "${DEFAULT_BASE}";
@@ -54,14 +71,44 @@ const UI_HTML = `
     };
     window.onmessage = function (event) {
       var msg = event.data && event.data.pluginMessage;
-      if (msg && msg.type === "auto-status") {
+      if (!msg) return;
+      if (msg.type === "auto-status") {
         document.getElementById("autostatus").textContent = msg.text;
+      } else if (msg.type === "status") {
+        statusEl.textContent = msg.text;
+      } else if (msg.type === "error") {
+        goBtn.disabled = false;
+        goBtn.textContent = "Fetch payload & build frames";
+        statusEl.textContent = "Failed";
+        errEl.textContent = msg.text;
+        errEl.style.display = "block";
+      } else if (msg.type === "result") {
+        goBtn.disabled = false;
+        goBtn.textContent = "Fetch payload & build frames";
+        statusEl.textContent = "Status: " + msg.report.status;
+        var r = msg.report;
+        var lines = [
+          "Page: " + r.page_name,
+          "Frames (" + r.frames_created.length + "): " + r.frames_created.map(function (f) { return f.name + " (" + f.width + "px)"; }).join(", "),
+          "Sections: " + r.sections_created + " | Nodes: " + r.nodes_created,
+          "Components: " + r.components_created + " | Instances: " + r.instances_created,
+          "Auto Layout: " + r.auto_layout_status + " | Duration: " + r.duration_ms + "ms",
+        ];
+        if (r.skipped_operations && r.skipped_operations.length) {
+          lines.push("Skipped: " + r.skipped_operations.join("; "));
+        }
+        if (r.failed_operations && r.failed_operations.length) {
+          lines.push("Failed: " + r.failed_operations.join("; "));
+        }
+        if (r.warnings && r.warnings.length) {
+          lines.push("Warnings: " + r.warnings.join("; "));
+        }
+        reportEl.textContent = lines.join("\\n");
+        reportEl.style.display = "block";
       }
     };
   </script>
 </div>`;
-
-figma.showUI(UI_HTML, { width: 340, height: 285 });
 
 function hexToRgb(hex) {
   let h = String(hex || "").replace("#", "").trim();
@@ -80,8 +127,109 @@ function solid(hex, opacity) {
   return [{ type: "SOLID", color: rgb, opacity: opacity == null ? 1 : opacity }];
 }
 
-function resolveColor(tokens, fallback) {
-  return fallback;
+function validateProjectId(projectId) {
+  const cleaned = String(projectId || "").trim();
+  if (!UUID_RE.test(cleaned)) {
+    throw new Error("Invalid Project ID: expected a UUID from the PixelPilot project URL.");
+  }
+  return cleaned;
+}
+
+function validateApiBase(base) {
+  const cleaned = String(base || DEFAULT_BASE).trim().replace(/\/+$/, "");
+  if (!LOCAL_BASE_RE.test(cleaned)) {
+    throw new Error(
+      "API base must be http://localhost:<port> or http://127.0.0.1:<port> (matching manifest.json allowedDomains)."
+    );
+  }
+  return cleaned;
+}
+
+function buildImportUrl(base, projectId) {
+  const safeBase = validateApiBase(base);
+  const safeId = validateProjectId(projectId);
+  return safeBase + "/api/v1/projects/" + encodeURIComponent(safeId) + "/figma/payload";
+}
+
+function buildReportUrl(base, projectId) {
+  const safeBase = validateApiBase(base);
+  const safeId = validateProjectId(projectId);
+  return safeBase + "/api/v1/projects/" + encodeURIComponent(safeId) + "/figma/report";
+}
+
+function validatePayload(payload, expectedProjectId) {
+  if (!payload || typeof payload !== "object") {
+    throw new Error("Payload is empty or missing — run Website Analysis and Design System first.");
+  }
+  if (payload.schema !== EXPECTED_SCHEMA) {
+    throw new Error(
+      "Unsupported payload schema: expected " + EXPECTED_SCHEMA + ", got " + String(payload.schema) + "."
+    );
+  }
+  if (!payload.project || typeof payload.project.id !== "string" || !payload.project.id.trim()) {
+    throw new Error("Payload is missing project.id.");
+  }
+  if (expectedProjectId && payload.project.id.toLowerCase() !== expectedProjectId.toLowerCase()) {
+    throw new Error("Payload project ID does not match the requested project.");
+  }
+  if (typeof payload.manifest_version !== "number" || payload.manifest_version < 1) {
+    throw new Error("Payload is missing a valid manifest_version.");
+  }
+  if (!Array.isArray(payload.frames) || payload.frames.length === 0) {
+    throw new Error("Payload contains no frames — generate the design manifest first.");
+  }
+  for (const frame of payload.frames) {
+    if (!frame || typeof frame.name !== "string" || !frame.name.trim()) {
+      throw new Error("Malformed payload: every frame must have a non-empty name.");
+    }
+    const width = Number(frame.width);
+    if (!Number.isFinite(width) || width <= 0) {
+      throw new Error("Malformed payload: frame '" + frame.name + "' has invalid width.");
+    }
+  }
+  return payload;
+}
+
+function computeUniquePageName(existingNames, projectName, manifestVersion) {
+  const base =
+    "PixelPilot — " +
+    String(projectName || "Import").trim() +
+    (manifestVersion ? " (v" + manifestVersion + ")" : "");
+  const taken = new Set((existingNames || []).map((n) => String(n)));
+  if (!taken.has(base)) return base;
+  let run = 2;
+  while (taken.has(base + " — run " + run)) {
+    run += 1;
+  }
+  return base + " — run " + run;
+}
+
+async function fetchJsonWithTimeout(url, options) {
+  const canAbort = typeof AbortController !== "undefined";
+  const controller = canAbort ? new AbortController() : null;
+  let timer = null;
+  if (controller) {
+    timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  }
+  try {
+    const fetchOpts = Object.assign({}, options || {});
+    if (controller) fetchOpts.signal = controller.signal;
+    const response = await fetch(url, fetchOpts);
+    if (response.status === 404) {
+      throw new Error("Project not found (HTTP 404) at " + url);
+    }
+    if (!response.ok) {
+      throw new Error("API returned HTTP " + response.status + " for " + url);
+    }
+    return await response.json();
+  } catch (error) {
+    if (error && error.name === "AbortError") {
+      throw new Error("Request timed out after " + (FETCH_TIMEOUT_MS / 1000) + "s: " + url);
+    }
+    throw error;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 async function loadFonts() {
@@ -96,17 +244,17 @@ async function loadFonts() {
       await figma.loadFontAsync(bold);
       return { regular, bold };
     } catch (e) {
-      /* try the next family */
+      /* try next available family */
     }
   }
-  throw new Error("No loadable font found (expected Inter, Roboto, or Helvetica)");
+  throw new Error("No loadable font found (expected Inter, Roboto, or Helvetica).");
 }
 
 function makeText(chars, size, font, color) {
   const t = figma.createText();
   t.fontName = font;
   t.fontSize = size;
-  t.characters = chars;
+  t.characters = String(chars);
   t.fills = solid(color);
   return t;
 }
@@ -119,173 +267,356 @@ function colorByName(tokens, name, fallback) {
   return fallback;
 }
 
-async function buildDesign(payload) {
-  if (!payload || !Array.isArray(payload.frames) || payload.frames.length === 0) {
-    throw new Error("Payload contains no frames — run the pipeline first.");
-  }
+function responsivePadding(width) {
+  if (width >= 1200) return { top: 72, bottom: 72, left: 96, right: 96, heading: 40, gap: 48 };
+  if (width >= 600) return { top: 56, bottom: 56, left: 48, right: 48, heading: 32, gap: 36 };
+  return { top: 40, bottom: 40, left: 24, right: 24, heading: 26, gap: 28 };
+}
+
+async function buildDesign(payload, expectedProjectId) {
+  const startedAt = Date.now();
+  validatePayload(payload, expectedProjectId);
+
   const fonts = await loadFonts();
   const tokens = payload.tokens || {};
   const bg = colorByName(tokens, "color/background", "#ffffff");
   const textColor = colorByName(tokens, "color/text", "#111827");
   const brand = colorByName(tokens, "color/brand", "#2563eb");
 
+  const existingPageNames =
+    figma.root && Array.isArray(figma.root.children)
+      ? figma.root.children.map((p) => p.name)
+      : [];
+  const pageName = computeUniquePageName(
+    existingPageNames,
+    payload.project && payload.project.name,
+    payload.manifest_version
+  );
+
   const page = figma.createPage();
-  page.name = "PixelPilot — " + ((payload.project && payload.project.name) || "Import");
+  page.name = pageName;
   figma.currentPage = page;
 
-  const created = [];
-  let y = 0;
+  let nodesCreated = 1; // page itself
+  let sectionsCreated = 0;
+  let componentsCreated = 0;
+  let instancesCreated = 0;
+  let autoLayoutCount = 0;
+  let autoLayoutAttempts = 0;
+  const skippedOperations = [];
+  const failedOperations = [];
+  const warnings = [];
+  const createdFrames = [];
+  const framesReport = [];
 
-  for (const frameSpec of payload.frames) {
-    const frame = figma.createFrame();
-    frame.name = String(frameSpec.name || "Frame");
-    frame.resize(Number(frameSpec.width) || 1440, 400);
-    frame.layoutMode = "VERTICAL";
-    frame.primaryAxisSizingMode = "AUTO";
-    frame.counterAxisSizingMode = "FIXED";
-    frame.paddingTop = 72;
-    frame.paddingBottom = 72;
-    frame.paddingLeft = 96;
-    frame.paddingRight = 96;
-    frame.itemSpacing = 48;
-    frame.fills = solid(frameSpec.background || bg);
+  // Build reusable button components where supported by the Plugin API.
+  const buttonLabels = Array.isArray(payload.buttons) ? payload.buttons.slice(0, 6) : [];
+  const buttonComponents = new Map();
+  if (buttonLabels.length > 0 && typeof figma.createComponent === "function") {
+    const compStrip = figma.createFrame();
+    compStrip.name = "Components / Buttons";
+    compStrip.layoutMode = "HORIZONTAL";
+    compStrip.primaryAxisSizingMode = "AUTO";
+    compStrip.counterAxisSizingMode = "AUTO";
+    compStrip.itemSpacing = 16;
+    compStrip.paddingTop = 16;
+    compStrip.paddingBottom = 16;
+    compStrip.paddingLeft = 16;
+    compStrip.paddingRight = 16;
+    compStrip.fills = solid("#f8fafc");
+    nodesCreated += 1;
 
-    // Brand eyebrow with the project name.
-    const eyebrow = makeText(
-      (payload.project && payload.project.name) || "PixelPilot",
-      14, fonts.bold, brand
+    for (const label of buttonLabels) {
+      try {
+        const comp = figma.createComponent();
+        comp.name = "Button / " + label;
+        comp.layoutMode = "HORIZONTAL";
+        comp.primaryAxisSizingMode = "AUTO";
+        comp.counterAxisSizingMode = "AUTO";
+        comp.paddingTop = 12;
+        comp.paddingBottom = 12;
+        comp.paddingLeft = 20;
+        comp.paddingRight = 20;
+        comp.cornerRadius = 8;
+        comp.fills = solid(brand);
+        const txt = makeText(label, 14, fonts.bold, "#ffffff");
+        comp.appendChild(txt);
+        compStrip.appendChild(comp);
+        buttonComponents.set(label, comp);
+        componentsCreated += 1;
+        nodesCreated += 2;
+      } catch (err) {
+        skippedOperations.push("Component 'Button / " + label + "' fallback to frame");
+      }
+    }
+    page.appendChild(compStrip);
+    compStrip.x = 0;
+    compStrip.y = 0;
+  } else if (buttonLabels.length > 0) {
+    skippedOperations.push("figma.createComponent unavailable — buttons rendered as frames");
+  }
+
+  let y = buttonComponents.size > 0 ? 140 : 0;
+
+  // Typography font load attempt (fallback honestly recorded).
+  const declaredFamily = tokens.font ? String(tokens.font) : null;
+  const displayFamily = declaredFamily || (fonts.regular.family + " (fallback — none in manifest)");
+  let specFont = fonts.regular;
+  if (!declaredFamily) {
+    warnings.push(
+      "No font family was present in the manifest (provenance: " +
+        String(tokens.font_provenance || "unavailable") +
+        "); used " +
+        fonts.regular.family +
+        " only for Figma rendering."
     );
-    frame.appendChild(eyebrow);
-
-    for (const sectionSpec of frameSpec.sections || []) {
-      const section = figma.createFrame();
-      section.name = String(sectionSpec.name || "Section");
-      section.layoutMode = "VERTICAL";
-      section.primaryAxisSizingMode = "AUTO";
-      section.counterAxisSizingMode = "FIXED";
-      section.itemSpacing = 16;
-      section.fills = [];
-      section.clipsContent = false;
-
-      const heading = makeText(String(sectionSpec.name || "Section"), 40, fonts.bold, textColor);
-      heading.textAutoResize = "HEIGHT";
-      section.appendChild(heading);
-      heading.layoutAlign = "STRETCH";
-
-      if (sectionSpec.body) {
-        const body = makeText(String(sectionSpec.body), 16, fonts.regular, textColor);
-        body.textAutoResize = "HEIGHT";
-        body.opacity = 0.75;
-        section.appendChild(body);
-        body.layoutAlign = "STRETCH";
-      }
-
-      const labels = (payload.buttons || []).slice(0, 3);
-      if (labels.length > 0) {
-        const row = figma.createFrame();
-        row.name = "Actions";
-        row.layoutMode = "HORIZONTAL";
-        row.primaryAxisSizingMode = "AUTO";
-        row.counterAxisSizingMode = "AUTO";
-        row.itemSpacing = 12;
-        row.fills = [];
-        for (const label of labels) {
-          const btn = figma.createFrame();
-          btn.name = "Button / " + label;
-          btn.layoutMode = "HORIZONTAL";
-          btn.primaryAxisSizingMode = "AUTO";
-          btn.counterAxisSizingMode = "AUTO";
-          btn.paddingTop = 12;
-          btn.paddingBottom = 12;
-          btn.paddingLeft = 20;
-          btn.paddingRight = 20;
-          btn.cornerRadius = 8;
-          btn.fills = solid(brand);
-          btn.appendChild(makeText(String(label), 14, fonts.bold, "#ffffff"));
-          row.appendChild(btn);
-        }
-        section.appendChild(row);
-      }
-
-      frame.appendChild(section);
-      section.layoutAlign = "STRETCH";
-    }
-
-    // Colour-token swatch strip from the manifest styles.
-    const swatches = (tokens.colors || []).slice(0, 12);
-    if (swatches.length > 0) {
-      const strip = figma.createFrame();
-      strip.name = "Colour tokens";
-      strip.layoutMode = "HORIZONTAL";
-      strip.primaryAxisSizingMode = "AUTO";
-      strip.counterAxisSizingMode = "AUTO";
-      strip.itemSpacing = 12;
-      strip.fills = [];
-      for (const token of swatches) {
-        if (!hexToRgb(token.value)) continue;
-        const cell = figma.createFrame();
-        cell.name = token.name;
-        cell.layoutMode = "VERTICAL";
-        cell.primaryAxisSizingMode = "AUTO";
-        cell.counterAxisSizingMode = "AUTO";
-        cell.itemSpacing = 6;
-        cell.fills = [];
-        const chip = figma.createRectangle();
-        chip.resize(72, 72);
-        chip.cornerRadius = 8;
-        chip.fills = solid(token.value);
-        chip.strokes = solid("#000000", 0.08);
-        chip.strokeWeight = 1;
-        cell.appendChild(chip);
-        const caption = makeText(String(token.name).replace("color/", ""), 10, fonts.regular, textColor);
-        caption.opacity = 0.7;
-        cell.appendChild(caption);
-        strip.appendChild(cell);
-      }
-      frame.appendChild(strip);
-      strip.layoutAlign = "STRETCH";
-    }
-
-    // Typography specimen using the manifest font family.
-    const family = tokens.font || "Inter";
-    let specFont = fonts.regular;
+  } else {
     try {
-      const candidate = { family: family, style: "Regular" };
+      const candidate = { family: declaredFamily, style: "Regular" };
       await figma.loadFontAsync(candidate);
       specFont = candidate;
     } catch (e) {
-      /* keep the already-loaded fallback */
+      warnings.push("Font '" + declaredFamily + "' unavailable in Figma Desktop; used " + fonts.regular.family + " fallback.");
     }
-    const specimen = figma.createFrame();
-    specimen.name = "Typography";
-    specimen.layoutMode = "VERTICAL";
-    specimen.primaryAxisSizingMode = "AUTO";
-    specimen.counterAxisSizingMode = "AUTO";
-    specimen.itemSpacing = 8;
-    specimen.fills = [];
-    const big = makeText("Aa — " + family, 56, specFont, textColor);
-    specimen.appendChild(big);
-    const small = makeText("Body copy at 16px / headings at 40px, generated from the PixelPilot manifest.", 14, fonts.regular, textColor);
-    small.opacity = 0.6;
-    specimen.appendChild(small);
-    frame.appendChild(specimen);
-    specimen.layoutAlign = "STRETCH";
-
-    page.appendChild(frame);
-    frame.x = 0;
-    frame.y = y;
-    y += frame.height + 160;
-    created.push(frame);
   }
 
-  figma.viewport.scrollAndZoomIntoView(created);
-  return created.length;
+  for (const frameSpec of payload.frames) {
+    try {
+      const width = Math.round(Number(frameSpec.width));
+      const pad = responsivePadding(width);
+      const frame = figma.createFrame();
+      frame.name = String(frameSpec.name);
+      frame.resize(width, 400);
+      autoLayoutAttempts += 1;
+      let frameAutoLayout = false;
+      try {
+        frame.layoutMode = "VERTICAL";
+        frame.primaryAxisSizingMode = "AUTO";
+        frame.counterAxisSizingMode = "FIXED";
+        frame.paddingTop = pad.top;
+        frame.paddingBottom = pad.bottom;
+        frame.paddingLeft = pad.left;
+        frame.paddingRight = pad.right;
+        frame.itemSpacing = pad.gap;
+        frameAutoLayout = true;
+        autoLayoutCount += 1;
+      } catch (e) {
+        skippedOperations.push("Auto Layout skipped on frame '" + frame.name + "'");
+      }
+      frame.fills = solid(frameSpec.background || bg);
+      nodesCreated += 1;
+
+      const eyebrow = makeText(
+        (payload.project && payload.project.name) || "PixelPilot",
+        13,
+        fonts.bold,
+        brand
+      );
+      frame.appendChild(eyebrow);
+      nodesCreated += 1;
+
+      let frameSections = 0;
+      for (const sectionSpec of frameSpec.sections || []) {
+        const section = figma.createFrame();
+        section.name = String(sectionSpec.name || "Section");
+        section.layoutMode = "VERTICAL";
+        section.primaryAxisSizingMode = "AUTO";
+        section.counterAxisSizingMode = "FIXED";
+        section.itemSpacing = 14;
+        section.fills = [];
+        section.clipsContent = false;
+        nodesCreated += 1;
+
+        const heading = makeText(String(sectionSpec.name || "Section"), pad.heading, fonts.bold, textColor);
+        heading.textAutoResize = "HEIGHT";
+        section.appendChild(heading);
+        heading.layoutAlign = "STRETCH";
+        nodesCreated += 1;
+
+        if (sectionSpec.body) {
+          const body = makeText(String(sectionSpec.body), 16, fonts.regular, textColor);
+          body.textAutoResize = "HEIGHT";
+          body.opacity = 0.8;
+          section.appendChild(body);
+          body.layoutAlign = "STRETCH";
+          nodesCreated += 1;
+        }
+
+        const sectionButtons = buttonLabels.slice(0, 3);
+        if (sectionButtons.length > 0 && frameSections === 0) {
+          const row = figma.createFrame();
+          row.name = "Actions";
+          row.layoutMode = "HORIZONTAL";
+          row.primaryAxisSizingMode = "AUTO";
+          row.counterAxisSizingMode = "AUTO";
+          row.itemSpacing = 12;
+          row.fills = [];
+          nodesCreated += 1;
+          for (const label of sectionButtons) {
+            const master = buttonComponents.get(label);
+            if (master && typeof master.createInstance === "function") {
+              row.appendChild(master.createInstance());
+              instancesCreated += 1;
+              nodesCreated += 1;
+            } else {
+              const btn = figma.createFrame();
+              btn.name = "Button / " + label;
+              btn.layoutMode = "HORIZONTAL";
+              btn.primaryAxisSizingMode = "AUTO";
+              btn.counterAxisSizingMode = "AUTO";
+              btn.paddingTop = 12;
+              btn.paddingBottom = 12;
+              btn.paddingLeft = 20;
+              btn.paddingRight = 20;
+              btn.cornerRadius = 8;
+              btn.fills = solid(brand);
+              btn.appendChild(makeText(String(label), 14, fonts.bold, "#ffffff"));
+              row.appendChild(btn);
+              nodesCreated += 2;
+            }
+          }
+          section.appendChild(row);
+        }
+
+        frame.appendChild(section);
+        section.layoutAlign = "STRETCH";
+        sectionsCreated += 1;
+        frameSections += 1;
+      }
+
+      // Colour token swatch strip.
+      const swatches = (tokens.colors || []).slice(0, 12);
+      if (swatches.length > 0) {
+        const strip = figma.createFrame();
+        strip.name = "Colour tokens";
+        strip.layoutMode = "HORIZONTAL";
+        strip.primaryAxisSizingMode = "AUTO";
+        strip.counterAxisSizingMode = "AUTO";
+        strip.itemSpacing = 12;
+        strip.fills = [];
+        nodesCreated += 1;
+        for (const token of swatches) {
+          if (!hexToRgb(token.value)) continue;
+          const cell = figma.createFrame();
+          cell.name = token.name;
+          cell.layoutMode = "VERTICAL";
+          cell.primaryAxisSizingMode = "AUTO";
+          cell.counterAxisSizingMode = "AUTO";
+          cell.itemSpacing = 6;
+          cell.fills = [];
+          const chip = figma.createRectangle();
+          chip.resize(64, 64);
+          chip.cornerRadius = 8;
+          chip.fills = solid(token.value);
+          chip.strokes = solid("#000000", 0.08);
+          chip.strokeWeight = 1;
+          cell.appendChild(chip);
+          cell.appendChild(makeText(String(token.name).replace("color/", ""), 10, fonts.regular, textColor));
+          cell.appendChild(makeText(String(token.value), 9, fonts.regular, textColor));
+          strip.appendChild(cell);
+          nodesCreated += 4;
+        }
+        frame.appendChild(strip);
+        strip.layoutAlign = "STRETCH";
+      }
+
+      // Typography specimen.
+      const specimen = figma.createFrame();
+      specimen.name = "Typography";
+      specimen.layoutMode = "VERTICAL";
+      specimen.primaryAxisSizingMode = "AUTO";
+      specimen.counterAxisSizingMode = "AUTO";
+      specimen.itemSpacing = 8;
+      specimen.fills = [];
+      specimen.appendChild(makeText("Aa — " + displayFamily, Math.min(56, pad.heading + 12), specFont, textColor));
+      specimen.appendChild(
+        makeText(
+          "Manifest v" + payload.manifest_version + " · " + width + "px viewport · editable native nodes.",
+          13,
+          fonts.regular,
+          textColor
+        )
+      );
+      frame.appendChild(specimen);
+      specimen.layoutAlign = "STRETCH";
+      nodesCreated += 3;
+
+      page.appendChild(frame);
+      frame.x = 0;
+      frame.y = y;
+      y += (frame.height || 600) + 120;
+      createdFrames.push(frame);
+      framesReport.push({
+        name: frame.name,
+        width: width,
+        height: typeof frame.height === "number" ? Math.round(frame.height) : null,
+        node_id: frame.id || null,
+        sections_created: frameSections,
+        auto_layout_applied: frameAutoLayout,
+      });
+    } catch (frameError) {
+      failedOperations.push(
+        "Frame '" + frameSpec.name + "': " + (frameError && frameError.message ? frameError.message : String(frameError))
+      );
+    }
+  }
+
+  if (createdFrames.length > 0 && figma.viewport && typeof figma.viewport.scrollAndZoomIntoView === "function") {
+    figma.viewport.scrollAndZoomIntoView(createdFrames);
+  }
+
+  const autoLayoutStatus =
+    autoLayoutAttempts === 0
+      ? "unavailable"
+      : autoLayoutCount === autoLayoutAttempts
+        ? "applied"
+        : autoLayoutCount > 0
+          ? "partial"
+          : "unavailable";
+
+  const status =
+    framesReport.length === 0
+      ? "failed"
+      : failedOperations.length > 0
+        ? "partial"
+        : "completed";
+
+  return {
+    status: status,
+    manifest_version: payload.manifest_version,
+    file_name: figma.root && figma.root.name ? figma.root.name : null,
+    page_name: pageName,
+    page_id: page.id || null,
+    frames_created: framesReport,
+    sections_created: sectionsCreated,
+    components_created: componentsCreated,
+    instances_created: instancesCreated,
+    nodes_created: nodesCreated,
+    auto_layout_status: autoLayoutStatus,
+    duration_ms: Math.max(0, Date.now() - startedAt),
+    failed_operations: failedOperations,
+    skipped_operations: skippedOperations,
+    warnings: warnings,
+    error_message: failedOperations.length > 0 ? failedOperations[0] : null,
+  };
 }
 
-// ── Auto bridge: poll the local API for new payloads and render them
-// without any clicks. The last rendered key lives in root plugin data,
-// so Auto survives plugin restarts and never re-renders the same build.
-const BRIDGE_KEY = "pixelpilot_bridge_key";
+async function postReportBestEffort(base, projectId, report) {
+  try {
+    const url = buildReportUrl(base, projectId);
+    await fetchJsonWithTimeout(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(report),
+    });
+  } catch (err) {
+    report.warnings.push(
+      "Could not save report to PixelPilot API: " + (err && err.message ? err.message : String(err))
+    );
+  }
+}
+
+let isImporting = false;
 let autoTimer = null;
 
 function autoStatus(text) {
@@ -293,84 +624,125 @@ function autoStatus(text) {
 }
 
 async function autoPoll(base) {
+  if (isImporting) return;
   try {
+    const safeBase = validateApiBase(base);
     const last = figma.root.getPluginData(BRIDGE_KEY) || "";
     const url =
-      base.replace(/\/+$/, "") +
-      "/api/v1/figma/bridge/feed?since=" +
-      encodeURIComponent(last);
-    const response = await fetch(url);
-    if (!response.ok) throw new Error("feed HTTP " + response.status);
-    const feed = await response.json();
+      safeBase + "/api/v1/figma/bridge/feed?since=" + encodeURIComponent(last);
+    const feed = await fetchJsonWithTimeout(url);
     if (!feed || !feed.key) {
-      autoStatus("Auto: waiting for the first project…");
+      autoStatus("Auto: waiting for a validated project…");
       return;
     }
-    if (feed.key === last) {
+    if (feed.validation !== "passed") {
+      autoStatus("Auto: gated — validation is " + String(feed.validation || "pending"));
+      return;
+    }
+    if (!feed.has_update || feed.key === last || !feed.payload) {
       autoStatus("Auto: up to date — " + (feed.project_name || "project"));
       return;
     }
-    const count = await buildDesign(feed.payload);
+    isImporting = true;
+    const report = await buildDesign(feed.payload, feed.project_id || undefined);
     figma.root.setPluginData(BRIDGE_KEY, feed.key);
-    autoStatus(
-      "Auto: built " + count + " frame(s) — " + (feed.project_name || "project"),
-    );
-    figma.notify(
-      "PixelPilot auto: built " + count + " frame(s) from " +
-        (feed.project_name || "the latest project"),
-    );
+    await postReportBestEffort(safeBase, feed.project_id, report);
+    autoStatus("Auto: built " + report.frames_created.length + " frame(s) — " + (feed.project_name || "project"));
+    figma.ui.postMessage({ type: "result", report: report });
+    figma.notify("PixelPilot auto: built " + report.frames_created.length + " frame(s) on '" + report.page_name + "'");
   } catch (error) {
-    autoStatus(
-      "Auto error: " + (error && error.message ? error.message : String(error)),
-    );
+    autoStatus("Auto error: " + (error && error.message ? error.message : String(error)));
+  } finally {
+    isImporting = false;
   }
 }
 
 function setAuto(enabled, base) {
-  const target = base || DEFAULT_BASE;
   if (autoTimer) {
     clearInterval(autoTimer);
     autoTimer = null;
   }
   if (enabled) {
     autoStatus("Auto: on — polling every 5s…");
-    void autoPoll(target);
-    autoTimer = setInterval(() => void autoPoll(target), 5000);
+    void autoPoll(base || DEFAULT_BASE);
+    autoTimer = setInterval(() => void autoPoll(base || DEFAULT_BASE), 5000);
   } else {
     autoStatus("Auto: off");
   }
 }
 
-figma.ui.onmessage = async (msg) => {
-  if (!msg) return;
-  if (msg.type === "auto") {
-    setAuto(Boolean(msg.enabled), msg.base);
-    return;
-  }
-  if (msg.type !== "import") return;
-  try {
-    const response = await fetch(msg.url);
-    if (!response.ok) {
-      throw new Error("API returned " + response.status + " for " + msg.url);
+if (typeof figma !== "undefined" && figma.showUI) {
+  figma.showUI(UI_HTML, { width: 380, height: 420 });
+
+  figma.ui.onmessage = async (msg) => {
+    if (!msg) return;
+    if (msg.type === "auto") {
+      setAuto(Boolean(msg.enabled), msg.base);
+      return;
     }
-    const payload = await response.json();
-    const count = await buildDesign(payload);
-    if (payload && payload.project && payload.project.id && payload.manifest_version) {
-      // Manual imports count as rendered too — Auto won't repeat them.
-      figma.root.setPluginData(
-        BRIDGE_KEY,
-        payload.project.id + ":" + payload.manifest_version,
+    if (msg.type !== "import") return;
+    if (isImporting) {
+      figma.ui.postMessage({
+        type: "error",
+        text: "An import is already running. Please wait for it to finish.",
+      });
+      return;
+    }
+
+    isImporting = true;
+    try {
+      const safeBase = validateApiBase(msg.base || DEFAULT_BASE);
+      const safeProjectId = validateProjectId(msg.projectId);
+      const url = buildImportUrl(safeBase, safeProjectId);
+      figma.ui.postMessage({ type: "status", text: "Fetching payload from backend…" });
+      const payload = await fetchJsonWithTimeout(url);
+      if (payload === null) {
+        throw new Error(
+          "No design manifest exists yet for this project. Run Website Analysis and generate the Design System first."
+        );
+      }
+      validatePayload(payload, safeProjectId);
+      figma.ui.postMessage({ type: "status", text: "Building native Figma nodes…" });
+      const report = await buildDesign(payload, safeProjectId);
+      if (payload.project && payload.project.id && payload.manifest_version) {
+        figma.root.setPluginData(
+          BRIDGE_KEY,
+          payload.project.id + ":" + payload.manifest_version
+        );
+      }
+      await postReportBestEffort(safeBase, safeProjectId, report);
+      figma.ui.postMessage({ type: "result", report: report });
+      figma.notify(
+        "PixelPilot: " +
+          report.status +
+          " — " +
+          report.frames_created.length +
+          " frame(s) on '" +
+          report.page_name +
+          "'"
       );
+    } catch (error) {
+      const detail = error && error.message ? error.message : String(error);
+      figma.notify("PixelPilot import failed: " + detail, { error: true });
+      figma.ui.postMessage({ type: "error", text: detail });
+    } finally {
+      isImporting = false;
     }
-    figma.notify("PixelPilot: built " + count + " frame(s) on a new page");
-    figma.closePlugin();
-  } catch (error) {
-    const detail = error && error.message ? error.message : String(error);
-    figma.notify("PixelPilot import failed: " + detail, { error: true });
-    const err = document.getElementById("err");
-    if (err) {
-      err.textContent = detail;
-      err.style.display = "block";
-    }
-  }
-};
+  };
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = {
+    DEFAULT_BASE,
+    EXPECTED_SCHEMA,
+    hexToRgb,
+    solid,
+    validateProjectId,
+    validateApiBase,
+    buildImportUrl,
+    buildReportUrl,
+    validatePayload,
+    computeUniquePageName,
+    buildDesign,
+  };
+}
