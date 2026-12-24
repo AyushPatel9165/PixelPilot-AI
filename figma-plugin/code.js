@@ -273,9 +273,194 @@ function responsivePadding(width) {
   return { top: 40, bottom: 40, left: 24, right: 24, heading: 26, gap: 28 };
 }
 
+// ---- Captured-layout rendering: real positions, text styles, variables, images ----
+function parseColor(value) {
+  const m = /rgba?\(([^)]+)\)/.exec(String(value || ""));
+  if (!m) return null;
+  const p = m[1].split(/[ ,\/]+/).filter(Boolean).map(Number);
+  const a = p.length > 3 ? p[3] : 1;
+  if (!(a > 0)) return null;
+  return { color: { r: p[0] / 255, g: p[1] / 255, b: p[2] / 255 }, opacity: a };
+}
+
+async function buildLayout(payload) {
+  const startedAt = Date.now();
+  const page = figma.createPage();
+  page.name = computeUniquePageName(
+    figma.root.children.map((p) => p.name), payload.project.name, payload.manifest_version
+  );
+  figma.currentPage = page;
+
+  const warnings = [];
+  const failed = [];
+  const fontCache = new Map();
+  const textStyles = new Map();
+  const variables = new Map();
+  const components = new Map();
+  let nodes = 1;
+  let instances = 0;
+  let collection = null;
+  try {
+    collection = figma.variables.createVariableCollection(page.name);
+  } catch (e) {
+    warnings.push("Variables unavailable: " + e.message);
+  }
+
+  function paint(value) {
+    const c = parseColor(value);
+    if (!c) return [];
+    let fill = { type: "SOLID", color: c.color, opacity: c.opacity };
+    if (collection && c.opacity === 1) {
+      const hex = [c.color.r, c.color.g, c.color.b]
+        .map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
+      try {
+        if (!variables.has(hex)) {
+          const v = figma.variables.createVariable("color/" + hex, collection, "COLOR");
+          v.setValueForMode(collection.modes[0].modeId, c.color);
+          variables.set(hex, v);
+        }
+        fill = figma.variables.setBoundVariableForPaint(fill, "color", variables.get(hex));
+      } catch (e) {
+        warnings.push("Variable not bound for #" + hex);
+        collection = null;
+      }
+    }
+    return [fill];
+  }
+
+  async function font(family, weight) {
+    const first = String(family).split(",")[0].replace(/["']/g, "").trim();
+    const style = weight >= 700 ? "Bold" : weight >= 600 ? "Semi Bold" : weight >= 500 ? "Medium" : "Regular";
+    const key = first + "|" + style;
+    if (!fontCache.has(key)) {
+      const options = [
+        { family: first, style: style }, { family: first, style: "Regular" },
+        { family: "Inter", style: style }, { family: "Inter", style: "Regular" },
+      ];
+      for (const option of options) {
+        try {
+          await figma.loadFontAsync(option);
+          fontCache.set(key, option);
+          if (option.family !== first) warnings.push("Font '" + first + "' replaced by " + option.family);
+          break;
+        } catch (e) { /* try next */ }
+      }
+    }
+    return fontCache.get(key);
+  }
+
+  async function makeTextNode(spec) {
+    const t = figma.createText();
+    const f = await font(spec.family, spec.weight);
+    const size = Math.max(spec.size, 1);
+    const key = f.family + "/" + f.style + "/" + size;
+    t.fontName = f;
+    t.fontSize = size;
+    t.characters = spec.text;
+    try {
+      if (!textStyles.has(key)) {
+        const s = figma.createTextStyle();
+        s.name = page.name + "/" + key;
+        s.fontName = f;
+        s.fontSize = size;
+        textStyles.set(key, s);
+      }
+      if (t.setTextStyleIdAsync) await t.setTextStyleIdAsync(textStyles.get(key).id);
+    } catch (e) {
+      warnings.push("Text style not applied: " + key);
+    }
+    t.fills = paint(spec.color);
+    if (spec.lines > 1) {
+      t.textAutoResize = "HEIGHT";
+      t.resize(spec.w + 2, Math.max(spec.h, 1));
+      t.textAlignHorizontal = spec.align === "center" ? "CENTER" : spec.align === "right" ? "RIGHT" : "LEFT";
+    } else {
+      t.textAutoResize = "WIDTH_AND_HEIGHT";
+    }
+    return t;
+  }
+
+  function imagePaint(data) {
+    return [{ type: "IMAGE", scaleMode: "FILL", imageHash: figma.createImage(figma.base64Decode(data)).hash }];
+  }
+
+  async function build(spec, parent) {
+    let node;
+    try {
+      if (spec.type === "TEXT") {
+        node = await makeTextNode(spec);
+      } else if (spec.svg || (spec.image && spec.image.kind === "svg")) {
+        node = figma.createNodeFromSvg(spec.svg || spec.image.data);
+        node.resize(Math.max(spec.w, 1), Math.max(spec.h, 1));
+      } else {
+        const isButton = spec.tag === "button";
+        node = isButton ? figma.createComponent() : figma.createFrame();
+        node.resize(Math.max(spec.w, 1), Math.max(spec.h, 1));
+        node.clipsContent = false;
+        node.fills = spec.image ? imagePaint(spec.image.data) : paint(spec.fill);
+        node.cornerRadius = parseFloat(spec.radius) || 0;
+        node.opacity = spec.opacity;
+        const border = parseFloat(spec.border) || 0;
+        if (border > 0 && parseColor(spec.border)) {
+          node.strokes = paint(spec.border);
+          node.strokeWeight = border;
+        }
+      }
+      node.name = spec.name;
+      parent.appendChild(node);
+      node.x = spec.x;
+      node.y = spec.y;
+      nodes += 1;
+      for (const child of spec.children || []) await build(child, node);
+      if (node.type === "COMPONENT") components.set(node.id, node);
+    } catch (e) {
+      failed.push(spec.name + ": " + e.message);
+    }
+    return node;
+  }
+
+  const framesReport = [];
+  let x = 0;
+  for (const spec of payload.layout.frames) {
+    const frame = figma.createFrame();
+    frame.name = spec.name + " " + spec.width;
+    frame.resize(spec.width, Math.max(spec.height, 1));
+    frame.fills = parseColor(spec.background) ? paint(spec.background) : paint("rgb(255,255,255)");
+    page.appendChild(frame);
+    frame.x = x;
+    x += spec.width + 120;
+    if (spec.root) await build(spec.root, frame);
+    framesReport.push({
+      name: frame.name, width: spec.width, height: spec.height, node_id: frame.id || null,
+      sections_created: spec.root ? spec.root.children.length : 0, auto_layout_applied: false,
+    });
+  }
+  warnings.push("Layers use exact captured positions; Auto Layout is not applied.");
+  figma.viewport.scrollAndZoomIntoView(page.children);
+  return {
+    status: failed.length ? "partial" : "completed",
+    manifest_version: payload.manifest_version,
+    file_name: figma.root.name || null,
+    page_name: page.name,
+    page_id: page.id || null,
+    frames_created: framesReport,
+    sections_created: framesReport.reduce((n, f) => n + f.sections_created, 0),
+    components_created: components.size,
+    instances_created: instances,
+    nodes_created: nodes,
+    auto_layout_status: "unavailable",
+    duration_ms: Date.now() - startedAt,
+    failed_operations: failed.slice(0, 20),
+    skipped_operations: [],
+    warnings: Array.from(new Set(warnings)).slice(0, 20),
+    error_message: failed[0] || null,
+  };
+}
+
 async function buildDesign(payload, expectedProjectId) {
   const startedAt = Date.now();
   validatePayload(payload, expectedProjectId);
+  if (payload.layout) return buildLayout(payload);
 
   const fonts = await loadFonts();
   const tokens = payload.tokens || {};

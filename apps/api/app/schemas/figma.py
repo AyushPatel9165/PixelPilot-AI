@@ -46,6 +46,7 @@ class FigmaPayloadRead(BaseModel):
     frames: list[dict] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     manifest_version: int
+    layout: dict | None = None
 
 
 class FigmaBridgeFeedRead(BaseModel):

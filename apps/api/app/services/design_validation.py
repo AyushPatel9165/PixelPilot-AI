@@ -12,6 +12,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.services import code_generator, layout_engine
 from app.core.exceptions import DesignManifestNotFoundError, ProjectNotFoundError
 from app.models.analysis import Analysis
 from app.models.design_manifest import DesignManifest
@@ -405,6 +406,32 @@ def build_design_validation(session: Session, project_id: UUID) -> dict:
     source_classification = classify_source(
         project.source_url or "", fallback_reference=project.name
     )
+
+    capture_error = layout_engine.error(str(project_id))
+    if capture_error:
+        checks.append(_entry("visual_match", "Output matches website", "failed",
+                             f"Website layout was not captured, output is a template: {capture_error}"))
+
+    # Visual match: only when a real layout was captured for this project.
+    if layout_engine.load(str(project_id)) is not None:
+        dist = code_generator.GENERATED_ROOT / str(project_id) / "dist"
+        if not (dist / "index.html").is_file():
+            checks.append(_entry("visual_match", "Output matches website", "skipped",
+                                 "Generated app is not built yet; run QA."))
+        else:
+            try:
+                scores = layout_engine.visual_score(str(project_id), dist)
+                lowest = min(v["similarity"] for v in scores.values())
+                text = min(v["text_coverage"] for v in scores.values())
+                status = ("passed" if lowest >= 85 and text >= 95
+                          else "warning" if lowest >= 60 else "failed")
+                detail = "; ".join(
+                    f"{k}: {v['similarity']}% visual, {v['text_coverage']}% text"
+                    for k, v in scores.items())
+                checks.append(_entry("visual_match", "Output matches website", status, detail))
+            except Exception as exc:  # noqa: BLE001
+                checks.append(_entry("visual_match", "Output matches website", "failed",
+                                     f"Comparison could not run: {exc}"[:300]))
 
     passed = sum(1 for c in checks if c["status"] == "passed")
     warning = sum(1 for c in checks if c["status"] == "warning")

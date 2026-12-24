@@ -19,6 +19,7 @@ from app.core.exceptions import (
     ProjectNotFoundError,
 )
 from app.models.project import Project
+from app.services import layout_engine
 from app.services.analysis_service import AnalysisService
 from app.services.design_manifest_service import get_latest_manifest
 
@@ -217,7 +218,10 @@ def build_figma_payload(session: Session, project_id: UUID) -> dict[str, Any]:
                     buttons.append(label)
     buttons = buttons[:6]
 
+    captured = layout_engine.figma_layout(str(project_id))
+
     return {
+        **({"layout": captured} if captured else {}),
         "schema": "pixelpilot.figma-payload/1",
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "project": {"id": str(project.id), "name": project.name},

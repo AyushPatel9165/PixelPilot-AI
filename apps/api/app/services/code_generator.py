@@ -37,6 +37,7 @@ from app.models.generation import GenerationRun
 from app.models.project import Project
 from app.schemas.design_manifest import DesignManifest as DesignManifestSchema
 from app.schemas.generation import GenerationRunRead
+from app.services import layout_engine
 from app.services import design_manifest_service
 from app.services.analysis_service import AnalysisService
 
@@ -664,6 +665,9 @@ def _write_project(
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
+    captured = layout_engine.load(root.name)
+    if captured is not None:
+        return sorted([*files, *layout_engine.write_react(root, captured)])
     return sorted(files)
 
 

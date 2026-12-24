@@ -8,6 +8,7 @@ marked failed at startup.
 
 from __future__ import annotations
 
+import shutil
 import threading
 import time
 from typing import Any
@@ -16,6 +17,8 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.models.project import Project
+from app.services import layout_engine
 from app.core.exceptions import (
     PipelineConflictError,
     PipelineNotFoundError,
@@ -188,6 +191,17 @@ class PipelineRunner:
                     "Website Analysis stage for the error"
                 )
             self._set_stage(run_id, "analysis", "completed", "analysis completed")
+
+            # ---- Real layout capture (live websites only) -------------
+            shutil.rmtree(layout_engine.LAYOUT_ROOT / str(project_id), ignore_errors=True)
+            if mode == "restricted_live":
+                with self._database.session_factory() as session:
+                    website_url = session.get(Project, project_id).source_url
+                if website_url:
+                    try:
+                        layout_engine.capture(website_url, str(project_id))
+                    except Exception as exc:  # noqa: BLE001 - reported by validation
+                        layout_engine.record_error(str(project_id), str(exc))
 
             # ---- Stage 2: Design system manifest ----------------------
             stage = "design-system"
