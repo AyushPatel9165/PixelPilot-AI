@@ -130,6 +130,7 @@ class PageMetadata(StrictSchema):
 
 
 NavigationCategory = Literal["primary", "footer", "cta", "content"]
+ContentScope = Literal["website_owned", "platform_chrome"]
 ColorRole = Literal[
     "background",
     "text",
@@ -137,6 +138,7 @@ ColorRole = Literal[
     "secondary",
     "border",
     "accent",
+    "cta",
     "decorative",
     "transparent",
     "gradient",
@@ -157,12 +159,25 @@ class NavigationItem(StrictSchema):
     occurrences: int = Field(default=1, ge=1)
     is_external: bool = False
     accessible_name: str | None = None
+    content_scope: ContentScope = "website_owned"
+    classification: str | None = None
+    source_provenance: str | None = None
 
 
 class ContentSection(StrictSchema):
     heading: Observation[str]
     heading_level: Observation[int]
     text: Observation[str]
+    content_scope: ContentScope = "website_owned"
+    classification: str | None = None
+    source_provenance: str | None = None
+
+
+class LoadedFontFace(StrictSchema):
+    family: str
+    status: str = "loaded"
+    weight: str | None = None
+    style: str | None = None
 
 
 class TypographyStyleEntry(StrictSchema):
@@ -174,6 +189,7 @@ class TypographyStyleEntry(StrictSchema):
     line_height: str | None = None
     letter_spacing: str | None = None
     provenance: ObservationProvenance = "observed"
+    source: str | None = None
 
 
 class Typography(StrictSchema):
@@ -188,6 +204,9 @@ class Typography(StrictSchema):
     letter_spacings: list[str] = Field(default_factory=list)
     line_heights_raw: list[str] = Field(default_factory=list)
     hierarchy: list[TypographyStyleEntry] = Field(default_factory=list)
+    loaded_font_faces: list[LoadedFontFace] = Field(default_factory=list)
+    source_summary: str | None = None
+    unavailable_fields: list[str] = Field(default_factory=list)
 
 
 class ColorSample(StrictSchema):
@@ -199,6 +218,10 @@ class ColorSample(StrictSchema):
     role: ColorRole | None = None
     is_transparent: bool = False
     is_gradient_stop: bool = False
+    is_shadow: bool = False
+    is_overlay: bool = False
+    is_syntax_color: bool = False
+    computed_validated: bool = False
     source_variable: str | None = None
     provenance: ObservationProvenance | None = None
     confidence: float | None = Field(default=None, ge=0, le=1)
@@ -222,11 +245,14 @@ class AssetObservation(StrictSchema):
     rendered_width_px: Observation[float]
     rendered_height_px: Observation[float]
     normalized_url: str | None = None
+    final_url: str | None = None
     source_type: AssetSourceType = "img"
     loading: str | None = None
     declared_width: int | None = None
     declared_height: int | None = None
     occurrences: int = Field(default=1, ge=1)
+    content_scope: ContentScope = "website_owned"
+    priority_rank: int | None = None
     verification_status: AssetVerificationStatus = "unverified"
     http_status: int | None = None
     content_type: str | None = None
@@ -260,6 +286,8 @@ class ButtonObservation(StrictSchema):
     selector: str | None = None
     href: str | None = None
     occurrences: int = Field(default=1, ge=1)
+    content_scope: ContentScope = "website_owned"
+    classification: str | None = None
     attributes: dict[str, str] = Field(default_factory=dict)
 
 
@@ -270,6 +298,10 @@ class InteractiveComponentObservation(StrictSchema):
     accessible_name: str | None = None
     selector: str | None = None
     occurrences: int = Field(default=1, ge=1)
+    content_scope: ContentScope = "website_owned"
+    classification: str | None = None
+    sample_names: list[str] = Field(default_factory=list)
+    sample_selectors: list[str] = Field(default_factory=list)
     attributes: dict[str, str] = Field(default_factory=dict)
 
 
@@ -281,6 +313,13 @@ class ControlsObservation(StrictSchema):
     unique_pattern_count: int = Field(default=0, ge=0)
 
 
+class ViewportTypographySummary(StrictSchema):
+    heading_font_size_px: float | None = None
+    heading_line_height_px: float | None = None
+    body_font_size_px: float | None = None
+    body_line_height_px: float | None = None
+
+
 class ResponsiveObservation(StrictSchema):
     viewport: Observation[Dimensions]
     navigation_visible: Observation[bool]
@@ -290,6 +329,10 @@ class ResponsiveObservation(StrictSchema):
     screenshot_url: str | None = None
     document_width_px: int | None = None
     document_height_px: int | None = None
+    content_width_px: int | None = None
+    section_spacings_px: list[float] = Field(default_factory=list)
+    grid_columns: list[int] = Field(default_factory=list)
+    typography_summary: ViewportTypographySummary | None = None
     console_error_count: int | None = None
     failed_request_count: int | None = None
     status: BrowserVerificationStatus = "skipped"
@@ -300,6 +343,10 @@ class AnalysisMetrics(StrictSchema):
     total_links: int = Field(default=0, ge=0)
     unique_links: int = Field(default=0, ge=0)
     duplicate_links_removed: int = Field(default=0, ge=0)
+    website_owned_links: int = Field(default=0, ge=0)
+    platform_chrome_links: int = Field(default=0, ge=0)
+    website_owned_sections: int = Field(default=0, ge=0)
+    platform_chrome_sections: int = Field(default=0, ge=0)
     raw_colors: int = Field(default=0, ge=0)
     semantic_color_tokens: int = Field(default=0, ge=0)
     transparent_colors: int = Field(default=0, ge=0)
@@ -314,6 +361,8 @@ class AnalysisMetrics(StrictSchema):
     broken_assets: int = Field(default=0, ge=0)
     blocked_assets: int = Field(default=0, ge=0)
     unverified_assets: int = Field(default=0, ge=0)
+    asset_verification_cap: int = Field(default=20, ge=1)
+    asset_verification_cap_reached: bool = False
     analysis_mode: Literal["static", "browser_verified"] = "static"
     browser_status: BrowserVerificationStatus = "skipped"
     browser_skip_reason: str | None = None

@@ -236,7 +236,8 @@ def test_colors_handle_css_variables_transparent_and_gradients():
     assert "rgba(0, 0, 0, 0)" in norms
 
     transparent_items = [c for c in colors if c.is_transparent]
-    assert len(transparent_items) >= 2
+    assert len(transparent_items) == 1
+    assert transparent_items[0].usage_count.value == 2
     assert all(c.role == "transparent" for c in transparent_items)
 
     gradient_items = [c for c in colors if c.is_gradient_stop]
@@ -248,9 +249,9 @@ def test_colors_handle_css_variables_transparent_and_gradients():
     assert "background" in roles
     assert "text" in roles
     assert "border" in roles
-    assert "primary" in roles
+    assert "primary" in roles or "accent" in roles
     assert result.metrics is not None
-    assert result.metrics.transparent_colors >= 2
+    assert result.metrics.transparent_colors == 1
     assert result.metrics.gradient_colors >= 2
     assert result.metrics.semantic_color_tokens >= 3
 

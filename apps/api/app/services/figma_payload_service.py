@@ -69,7 +69,13 @@ def _analysis_content(
         return {"bodies": bodies, "buttons": buttons}
 
     result = completed.result or {}
-    sections = _observed_value(result.get("sections"), []) or []
+    raw_sections = _observed_value(result.get("sections"), []) or []
+    owned_sections = [
+        s
+        for s in raw_sections
+        if isinstance(s, dict) and s.get("content_scope", "website_owned") == "website_owned"
+    ]
+    sections = owned_sections if owned_sections else raw_sections
     for entry in sections:
         if not isinstance(entry, dict):
             continue
@@ -80,7 +86,12 @@ def _analysis_content(
 
     controls = result.get("controls") or {}
     raw_buttons = _observed_value(controls.get("buttons"), []) or []
-    for entry in raw_buttons:
+    owned_buttons = [
+        b
+        for b in raw_buttons
+        if isinstance(b, dict) and b.get("content_scope", "website_owned") == "website_owned"
+    ]
+    for entry in (owned_buttons if owned_buttons else raw_buttons):
         if not isinstance(entry, dict):
             continue
         label = str(

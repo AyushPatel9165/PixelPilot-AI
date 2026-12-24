@@ -167,9 +167,15 @@ def build_manifest(project: Project, analysis: Any) -> DesignManifestSchema:
 
     # -- colors ---------------------------------------------------------
     color_observations = _value(result.get("colors")) or []
-    observed_colors: list[tuple[str, str, int]] = []
+    observed_colors: list[tuple[str, str, int, dict[str, Any]]] = []
+    seen_norm_colors: set[str] = set()
     for sample in color_observations:
-        if sample.get("is_transparent") is True:
+        if (
+            sample.get("is_transparent") is True
+            or sample.get("is_shadow") is True
+            or sample.get("is_overlay") is True
+            or sample.get("is_syntax_color") is True
+        ):
             continue
         raw_norm = str(sample.get("normalized_value") or "").strip().lower()
         if raw_norm in ("rgba(0, 0, 0, 0)", "transparent"):
@@ -177,8 +183,12 @@ def build_manifest(project: Project, analysis: Any) -> DesignManifestSchema:
         value = _value(sample.get("value"))
         prop = _value(sample.get("css_property")) or "unknown"
         usage = _value(sample.get("usage_count")) or 0
+        dedup_key = raw_norm or (value.strip().lower() if isinstance(value, str) else "")
+        if not dedup_key or dedup_key in seen_norm_colors:
+            continue
+        seen_norm_colors.add(dedup_key)
         if isinstance(value, str) and value.strip() and value.strip().lower() != "transparent":
-            observed_colors.append((value.strip(), str(prop), int(usage)))
+            observed_colors.append((value.strip(), str(prop), int(usage), sample))
     observed_colors.sort(key=lambda item: item[2], reverse=True)
 
     color_styles: list[dict[str, Any]] = []
@@ -212,7 +222,28 @@ def build_manifest(project: Project, analysis: Any) -> DesignManifestSchema:
             }
         )
 
-    parsed = [(entry, _parse_color(entry[0])) for entry in observed_colors]
+    # Prefer validated semantic roles from the analyzer first.
+    role_to_token = {
+        "background": "color/background",
+        "text": "color/text",
+        "primary": "color/brand",
+        "secondary": "color/secondary",
+        "accent": "color/accent",
+        "border": "color/border",
+        "cta": "color/cta",
+    }
+    for value, prop, usage, sample in observed_colors:
+        role = sample.get("role")
+        if role in role_to_token and role_to_token[role] not in used_names:
+            conf = sample.get("confidence")
+            prov = (
+                _inferred(float(conf), "color")
+                if sample.get("provenance") == "inferred" and conf is not None
+                else _observed()
+            )
+            _register(value, prop, usage, role_to_token[role], prov)
+
+    parsed = [(entry[:3], _parse_color(entry[0])) for entry in observed_colors]
     lights = [
         entry
         for entry, rgb in parsed
@@ -233,17 +264,17 @@ def build_manifest(project: Project, analysis: Any) -> DesignManifestSchema:
         reverse=True,
     )
 
-    if lights:
+    if "color/background" not in used_names and lights:
         value, prop, usage = lights[0]
         _register(value, prop, usage, "color/background", _inferred(0.6, "color"))
-    if darks:
+    if "color/text" not in used_names and darks:
         value, prop, usage = darks[0]
         _register(value, prop, usage, "color/text", _inferred(0.6, "color"))
-    if saturated:
+    if "color/brand" not in used_names and saturated:
         (value, prop, usage), _ = saturated[0]
         _register(value, prop, usage, "color/brand", _inferred(0.5, "color"))
     palette_index = 1
-    for value, prop, usage in observed_colors:
+    for value, prop, usage, _ in observed_colors:
         if value in assigned:
             continue
         _register(value, prop, usage, f"color/palette-{palette_index}", _observed())
@@ -301,7 +332,11 @@ def build_manifest(project: Project, analysis: Any) -> DesignManifestSchema:
 
     # -- components -----------------------------------------------------
     controls = result.get("controls") or {}
-    buttons = _value(controls.get("buttons")) or []
+    raw_buttons = _value(controls.get("buttons")) or []
+    owned_buttons = [
+        b for b in raw_buttons if b.get("content_scope", "website_owned") == "website_owned"
+    ]
+    buttons = owned_buttons if owned_buttons else raw_buttons
     components: list[dict[str, Any]] = []
     seen_button_names: set[str] = set()
     button_index = 1
@@ -351,7 +386,11 @@ def build_manifest(project: Project, analysis: Any) -> DesignManifestSchema:
         )
 
     # -- nodes: one frame with a section child per observed heading -----
-    sections = _value(result.get("sections")) or []
+    raw_sections = _value(result.get("sections")) or []
+    owned_sections = [
+        s for s in raw_sections if s.get("content_scope", "website_owned") == "website_owned"
+    ]
+    sections = owned_sections if owned_sections else raw_sections
     frame_children: list[str] = []
     nodes: list[dict[str, Any]] = [
         {
@@ -373,32 +412,32 @@ def build_manifest(project: Project, analysis: Any) -> DesignManifestSchema:
                 "provenance": _inferred(0.5, "sections"),
             },
             "constraints": None,
-            "fills": (
-                [
-                    {
-                        "kind": "SOLID",
-                        "value": assigned[
-                            next(
-                                value
-                                for value, _, _ in observed_colors
-                                if assigned.get(value) == "color/background"
-                            )
+                    "fills": (
+                        [
+                            {
+                                "kind": "SOLID",
+                                "value": assigned[
+                                    next(
+                                        value
+                                        for value, _, _, _ in observed_colors
+                                        if assigned.get(value) == "color/background"
+                                    )
+                                ]
+                                if "color/background" in assigned.values()
+                                else None,
+                                "opacity": None,
+                                "visible": True,
+                                "style_id": (
+                                    "color/background"
+                                    if "color/background" in assigned.values()
+                                    else None
+                                ),
+                                "provenance": _inferred(0.6, "color"),
+                            }
                         ]
                         if "color/background" in assigned.values()
-                        else None,
-                        "opacity": None,
-                        "visible": True,
-                        "style_id": (
-                            "color/background"
-                            if "color/background" in assigned.values()
-                            else None
-                        ),
-                        "provenance": _inferred(0.6, "color"),
-                    }
-                ]
-                if "color/background" in assigned.values()
-                else []
-            ),
+                        else []
+                    ),
             "strokes": [],
             "effects": [],
             "typography": None,
@@ -495,6 +534,17 @@ def build_manifest(project: Project, analysis: Any) -> DesignManifestSchema:
     from app.services.source_classifier import classify_source
 
     missing_fields = list(_MISSING_FIELDS)
+    layout_entries = _value(result.get("layout")) or []
+    observed_spacings = any(bool(_value(l.get("spacing_px"))) for l in layout_entries if isinstance(l, dict))
+    if observed_spacings and "spacing_scale" in missing_fields:
+        missing_fields.remove("spacing_scale")
+    if any(
+        isinstance(r, dict) and r.get("status") == "verified"
+        for r in (_value(result.get("responsive")) or [])
+    ):
+        for field_name in ("layout_metrics", "responsive_breakpoints"):
+            if field_name in missing_fields:
+                missing_fields.remove(field_name)
     if not families:
         missing_fields.append("typography_font_family")
         warnings.append(

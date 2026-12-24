@@ -43,6 +43,7 @@ export function observeValue<T>(observation: Observation<T> | undefined): T | nu
 }
 
 export type NavigationCategory = 'primary' | 'footer' | 'cta' | 'content'
+export type ContentScope = 'website_owned' | 'platform_chrome'
 export type ColorRole =
   | 'background'
   | 'text'
@@ -50,6 +51,7 @@ export type ColorRole =
   | 'secondary'
   | 'border'
   | 'accent'
+  | 'cta'
   | 'decorative'
   | 'transparent'
   | 'gradient'
@@ -71,12 +73,25 @@ export interface AnalysisNavigationItem {
   occurrences?: number
   is_external?: boolean
   accessible_name?: string | null
+  content_scope?: ContentScope
+  classification?: string | null
+  source_provenance?: string | null
 }
 
 export interface AnalysisContentSection {
   heading: Observation<string>
   heading_level: Observation<number>
   text: Observation<string>
+  content_scope?: ContentScope
+  classification?: string | null
+  source_provenance?: string | null
+}
+
+export interface AnalysisLoadedFontFace {
+  family: string
+  status: string
+  weight?: string | null
+  style?: string | null
 }
 
 export interface AnalysisTypographyStyleEntry {
@@ -88,6 +103,7 @@ export interface AnalysisTypographyStyleEntry {
   line_height?: string | null
   letter_spacing?: string | null
   provenance?: 'observed' | 'inferred' | 'unavailable'
+  source?: string | null
 }
 
 export interface AnalysisTypography {
@@ -102,6 +118,9 @@ export interface AnalysisTypography {
   letter_spacings?: string[]
   line_heights_raw?: string[]
   hierarchy?: AnalysisTypographyStyleEntry[]
+  loaded_font_faces?: AnalysisLoadedFontFace[]
+  source_summary?: string | null
+  unavailable_fields?: string[]
 }
 
 export interface AnalysisColorSample {
@@ -113,6 +132,10 @@ export interface AnalysisColorSample {
   role?: ColorRole | null
   is_transparent?: boolean
   is_gradient_stop?: boolean
+  is_shadow?: boolean
+  is_overlay?: boolean
+  is_syntax_color?: boolean
+  computed_validated?: boolean
   source_variable?: string | null
   provenance?: 'observed' | 'inferred' | 'unavailable' | null
   confidence?: number | null
@@ -145,6 +168,8 @@ export interface AnalysisButton {
   selector?: string | null
   href?: string | null
   occurrences?: number
+  content_scope?: ContentScope
+  classification?: string | null
   attributes?: Record<string, string>
 }
 
@@ -155,6 +180,10 @@ export interface AnalysisInteractiveComponent {
   accessible_name?: string | null
   selector?: string | null
   occurrences: number
+  content_scope?: ContentScope
+  classification?: string | null
+  sample_names?: string[]
+  sample_selectors?: string[]
   attributes: Record<string, string>
 }
 
@@ -164,11 +193,14 @@ export interface AnalysisAsset {
   rendered_width_px: Observation<number>
   rendered_height_px: Observation<number>
   normalized_url?: string | null
+  final_url?: string | null
   source_type?: AssetSourceType
   loading?: string | null
   declared_width?: number | null
   declared_height?: number | null
   occurrences?: number
+  content_scope?: ContentScope
+  priority_rank?: number | null
   verification_status?: AssetVerificationStatus
   http_status?: number | null
   content_type?: string | null
@@ -184,6 +216,15 @@ export interface AnalysisResponsiveViewport {
   screenshot_url?: string | null
   document_width_px?: number | null
   document_height_px?: number | null
+  content_width_px?: number | null
+  section_spacings_px?: number[]
+  grid_columns?: number[]
+  typography_summary?: {
+    heading_font_size_px?: number | null
+    heading_line_height_px?: number | null
+    body_font_size_px?: number | null
+    body_line_height_px?: number | null
+  } | null
   console_error_count?: number | null
   failed_request_count?: number | null
   status?: BrowserVerificationStatus
@@ -194,6 +235,10 @@ export interface AnalysisMetrics {
   total_links: number
   unique_links: number
   duplicate_links_removed: number
+  website_owned_links?: number
+  platform_chrome_links?: number
+  website_owned_sections?: number
+  platform_chrome_sections?: number
   raw_colors: number
   semantic_color_tokens: number
   transparent_colors: number
@@ -208,6 +253,8 @@ export interface AnalysisMetrics {
   broken_assets: number
   blocked_assets: number
   unverified_assets: number
+  asset_verification_cap?: number
+  asset_verification_cap_reached?: boolean
   analysis_mode: 'static' | 'browser_verified'
   browser_status: BrowserVerificationStatus
   browser_skip_reason?: string | null

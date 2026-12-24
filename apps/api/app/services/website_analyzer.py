@@ -33,6 +33,7 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
 
+from app.services.source_classifier import classify_source
 from app.services.url_security import is_safe_url
 
 logger = logging.getLogger(__name__)
@@ -286,6 +287,64 @@ def _is_cta_like(attrs: dict[str, str]) -> bool:
     )
 
 
+_SYNTAX_MARKERS = (
+    "ansi",
+    "prettylights",
+    "syntax",
+    "hljs",
+    "prism",
+    "shiki",
+    "codemirror",
+)
+_SHADOW_MARKERS = ("shadow",)
+_GITHUB_GLOBAL_NAV_LABELS = frozenset(
+    {
+        "skip to content",
+        "homepage",
+        "navigation menu",
+        "products",
+        "solutions",
+        "open source",
+        "pricing",
+        "search",
+        "enterprise",
+        "resources",
+    }
+)
+_GITHUB_ACCOUNT_CONTROL_LABELS = frozenset(
+    {
+        "sign in",
+        "sign up",
+        "appearance settings",
+        "dismiss alert",
+        "block or report",
+        "block user",
+        "report abuse",
+    }
+)
+_GITHUB_PROFILE_ACTION_LABELS = frozenset(
+    {
+        "follow",
+        "unfollow",
+        "sponsor",
+        "edit profile",
+        "star",
+        "starred",
+    }
+)
+_STATE_CLASS_PREFIXES = ("js-", "is-", "has-", "active", "open", "selected", "hover", "focus")
+
+
+def _class_signature(attrs: dict[str, str]) -> str:
+    raw = (attrs.get("class") or "").strip().lower().split()
+    kept = [
+        c
+        for c in raw
+        if c and not any(c == p or c.startswith(p) for p in _STATE_CLASS_PREFIXES)
+    ]
+    return ".".join(sorted(kept[:2]))
+
+
 def _compact_attrs(attrs: dict[str, str]) -> dict[str, str]:
     keep = ("id", "type", "name", "role", "aria-label", "title", "placeholder", "href")
     result: dict[str, str] = {}
@@ -536,6 +595,8 @@ class WebsiteParser(HTMLParser):
     def __init__(self, base_url: str = "") -> None:
         super().__init__(convert_charrefs=True)
         self.base_url = base_url
+        self._source_type = classify_source(base_url).get("source_type") if base_url else "website"
+        self._is_github_profile = self._source_type == "github_profile"
         self.metadata: dict[str, str] = {
             "title": "",
             "description": "",
@@ -561,6 +622,7 @@ class WebsiteParser(HTMLParser):
         self._title_parts: list[str] = []
 
         self._context_stack: list[str] = []
+        self._region_stack: list[dict[str, Any]] = []
         self._picture_depth = 0
 
         self._anchor: dict[str, Any] | None = None
@@ -591,6 +653,74 @@ class WebsiteParser(HTMLParser):
         self._oversized_buttons_skipped = 0
 
     # -- helpers ---------------------------------------------------------
+    def _classify_context(
+        self,
+        attrs: dict[str, str] | None = None,
+        label: str = "",
+        href: str = "",
+    ) -> tuple[str, str, str]:
+        """Classify element as website_owned vs platform_chrome with provenance."""
+        attrs = attrs or {}
+        classes_all = " ".join(
+            [*(r["classes"] for r in self._region_stack), (attrs.get("class") or "").lower()]
+        )
+        ids_all = " ".join(
+            [*(r["id"] for r in self._region_stack if r["id"]), (attrs.get("id") or "").lower()]
+        )
+        roles_all = {r["role"] for r in self._region_stack if r["role"]}
+        if attrs.get("role"):
+            roles_all.add(attrs["role"].lower())
+        label_l = label.strip().lower()
+        href_l = href.strip().lower()
+
+        if self._is_github_profile:
+            if "footer" in self._context_stack or "contentinfo" in roles_all or "footer" in classes_all:
+                return ("platform_chrome", "github_footer", "dom:<footer>")
+            if (
+                "dialog" in self._context_stack
+                or "dialog" in roles_all
+                or attrs.get("aria-modal", "").lower() == "true"
+                or any(tok in label_l for tok in _GITHUB_ACCOUNT_CONTROL_LABELS)
+                or any(tok in label_l for tok in ("block or report", "report abuse", "you signed in with another tab"))
+                or href_l.startswith(("/login", "/signup", "https://github.com/login", "https://github.com/signup"))
+            ):
+                return ("platform_chrome", "github_account_controls", "dom:<account-control>")
+            if "markdown-body" in classes_all or "readme" in ids_all or "readme" in classes_all:
+                return ("website_owned", "github_readme", "dom:<article.markdown-body>")
+            if (
+                "pinned-item" in classes_all
+                or "user-repositories-list" in ids_all
+                or "repo-list" in classes_all
+                or label_l in ("pinned", "popular repositories", "repositories")
+            ):
+                return ("website_owned", "github_repository_cards", "dom:<repository-cards>")
+            if (
+                "header" in self._context_stack
+                or "appheader" in classes_all
+                or "header-old" in classes_all
+                or "global-nav" in ids_all
+                or label_l in _GITHUB_GLOBAL_NAV_LABELS
+                or href_l in ("#start-of-content", "/", "https://github.com/")
+                or href_l.startswith(("/features", "/enterprise", "/pricing", "/solutions", "/marketplace", "/explore"))
+            ):
+                return ("platform_chrome", "github_global_navigation", "dom:<header>")
+            if (
+                "h-card" in classes_all
+                or "vcard" in classes_all
+                or "user-profile" in classes_all
+                or "main" in self._context_stack
+            ):
+                return ("website_owned", "github_profile", "dom:<main-profile>")
+            if "nav" in self._context_stack:
+                return ("platform_chrome", "github_global_navigation", "dom:<nav>")
+            return ("website_owned", "github_profile", "dom:<profile>")
+
+        if "footer" in self._context_stack or "contentinfo" in roles_all:
+            return ("website_owned", "website_footer", "dom:<footer>")
+        if "header" in self._context_stack or "nav" in self._context_stack:
+            return ("website_owned", "website_navigation", "dom:<header/nav>")
+        return ("website_owned", "website_content", "dom:<main>")
+
     def _nav_category(self, attrs: dict[str, str]) -> str:
         if _is_cta_like(attrs):
             return "cta"
@@ -608,27 +738,53 @@ class WebsiteParser(HTMLParser):
         accessible_name: str | None,
         selector: str,
         attrs: dict[str, str],
+        content_scope: str | None = None,
+        classification: str | None = None,
     ) -> None:
         self.raw_interactive_count += 1
         clean_name = _clean_text(accessible_name or "")[:_MAX_CONTROL_LABEL_LEN] or None
         compact = _compact_attrs(attrs)
+        if content_scope is None or classification is None:
+            ctx_scope, ctx_class, _ = self._classify_context(
+                attrs, label=clean_name or "", href=attrs.get("href", "")
+            )
+            content_scope = content_scope or ctx_scope
+            classification = classification or ctx_class
+
+        resolved_type = component_type
+        if self._is_github_profile:
+            if classification == "github_repository_cards" and resolved_type in ("link", "navigation_link"):
+                resolved_type = "repository_card"
+            elif clean_name and clean_name.strip().lower() in _GITHUB_PROFILE_ACTION_LABELS and resolved_type in ("button", "cta_link"):
+                resolved_type = "profile_action"
+
+        class_sig = _class_signature(attrs)
         pattern_key = (
-            component_type,
+            resolved_type,
             tag,
             role,
-            (clean_name or "").lower(),
-            ",".join(sorted(compact.keys())),
+            content_scope,
+            class_sig,
         )
         if pattern_key in self._seen_components:
-            self._seen_components[pattern_key]["occurrences"] += 1
+            existing = self._seen_components[pattern_key]
+            existing["occurrences"] += 1
+            if clean_name and clean_name not in existing["sample_names"] and len(existing["sample_names"]) < 5:
+                existing["sample_names"].append(clean_name)
+            if selector and selector not in existing["sample_selectors"] and len(existing["sample_selectors"]) < 5:
+                existing["sample_selectors"].append(selector)
             return
         entry = {
-            "component_type": component_type,
+            "component_type": resolved_type,
             "element_tag": tag,
             "role": role,
             "accessible_name": clean_name,
             "selector": selector,
             "occurrences": 1,
+            "content_scope": content_scope,
+            "classification": classification,
+            "sample_names": [clean_name] if clean_name else [],
+            "sample_selectors": [selector] if selector else [],
             "attributes": compact,
         }
         self._seen_components[pattern_key] = entry
@@ -655,6 +811,9 @@ class WebsiteParser(HTMLParser):
         selector = _build_selector(tag, attrs)
         compact = _compact_attrs(attrs)
 
+        content_scope, classification, _ = self._classify_context(
+            attrs, label=accessible_name, href=href or ""
+        )
         self._register_component(
             "cta_link" if tag == "a" else "button",
             tag,
@@ -662,6 +821,8 @@ class WebsiteParser(HTMLParser):
             accessible_name or None,
             selector,
             attrs,
+            content_scope=content_scope,
+            classification=classification,
         )
 
         key = (tag, role, button_type, display_label.lower(), str(disabled), href or "")
@@ -679,6 +840,8 @@ class WebsiteParser(HTMLParser):
             "selector": selector,
             "href": href,
             "occurrences": 1,
+            "content_scope": content_scope,
+            "classification": classification,
             "attributes": compact,
         }
         self._seen_buttons[key] = entry
@@ -716,15 +879,43 @@ class WebsiteParser(HTMLParser):
                 existing["declared_height"] = declared_height
             return
 
+        content_scope, classification, _ = self._classify_context(
+            {}, label=alt, href=normalized
+        )
+        # Prioritize user/portfolio images, avatars, banners, diagrams, and screenshots over platform chrome.
+        norm_l = normalized.lower()
+        if any(
+            host in norm_l
+            for host in (
+                "avatars.githubusercontent.com",
+                "raw.githubusercontent.com",
+                "camo.githubusercontent.com",
+                "user-images.githubusercontent.com",
+                "github-production-user-asset",
+            )
+        ) or classification in ("github_profile", "github_readme", "github_repository_cards"):
+            priority_rank = 0
+            content_scope = "website_owned"
+        elif "github.githubassets.com" in norm_l or content_scope == "platform_chrome":
+            priority_rank = 3
+            content_scope = "platform_chrome"
+        elif (declared_width or 0) >= 64 or (declared_height or 0) >= 64 or bool(_clean_text(alt)):
+            priority_rank = 1
+        else:
+            priority_rank = 2
+
         entry = {
             "src": cleaned,
             "normalized_url": normalized,
+            "final_url": None,
             "alt": _clean_text(alt),
             "source_type": source_type,
             "loading": loading.lower() if loading else None,
             "declared_width": declared_width,
             "declared_height": declared_height,
             "occurrences": 1,
+            "content_scope": content_scope,
+            "priority_rank": priority_rank,
             "verification_status": "unverified",
             "http_status": None,
             "content_type": None,
@@ -757,6 +948,9 @@ class WebsiteParser(HTMLParser):
             role = "button" if attrs.get("role", "").lower() == "button" else "link"
 
             self.total_links += 1
+            content_scope, classification, source_provenance = self._classify_context(
+                attrs, label=label or raw_href, href=normalized or raw_href
+            )
             if dedup_key in self._seen_nav:
                 existing = self._seen_nav[dedup_key]
                 existing["occurrences"] += 1
@@ -767,6 +961,10 @@ class WebsiteParser(HTMLParser):
                     existing["label"] = label
                 if not existing["accessible_name"] and accessible_name:
                     existing["accessible_name"] = accessible_name
+                if existing.get("content_scope") == "platform_chrome" and content_scope == "website_owned":
+                    existing["content_scope"] = content_scope
+                    existing["classification"] = classification
+                    existing["source_provenance"] = source_provenance
             else:
                 item = {
                     "label": label or raw_href,
@@ -777,6 +975,9 @@ class WebsiteParser(HTMLParser):
                     "occurrences": 1,
                     "is_external": is_external,
                     "accessible_name": accessible_name,
+                    "content_scope": content_scope,
+                    "classification": classification,
+                    "source_provenance": source_provenance,
                 }
                 self._seen_nav[dedup_key] = item
                 self.navigation.append(item)
@@ -791,13 +992,20 @@ class WebsiteParser(HTMLParser):
                     href=normalized or raw_href,
                 )
             else:
+                comp_type = (
+                    "navigation_link"
+                    if category in ("primary", "footer")
+                    else "link"
+                )
                 self._register_component(
-                    "link",
+                    comp_type,
                     "a",
                     role,
                     accessible_name or raw_href,
                     _build_selector("a", attrs),
                     attrs,
+                    content_scope=content_scope,
+                    classification=classification,
                 )
 
         self._anchor = None
@@ -839,6 +1047,18 @@ class WebsiteParser(HTMLParser):
             self._heading["heading"] = _clean_text(" ".join(self._heading_text_parts))
         text = _clean_text(" ".join(part for part in self._section_text if part))
         self._heading["text"] = text
+        heading_str = self._heading.get("heading") or ""
+        # Re-evaluate classification using heading + text if needed (e.g., Block or report dialog)
+        if self._is_github_profile:
+            hl = heading_str.lower()
+            if "navigation menu" in hl:
+                self._heading["content_scope"] = "platform_chrome"
+                self._heading["classification"] = "github_global_navigation"
+                self._heading["source_provenance"] = "dom:<header>"
+            elif "block or report" in hl or "report abuse" in hl:
+                self._heading["content_scope"] = "platform_chrome"
+                self._heading["classification"] = "github_account_controls"
+                self._heading["source_provenance"] = "dom:<account-control>"
         self.sections.append(self._heading)
         self._heading = None
         self._heading_text_parts = []
@@ -916,8 +1136,46 @@ class WebsiteParser(HTMLParser):
         if tag == "svg":
             self._svg_depth += 1
 
-        if tag in ("header", "nav", "footer", "main", "aside"):
+        if tag in ("header", "nav", "footer", "main", "aside", "dialog"):
             self._context_stack.append(tag)
+        if tag not in _VOID_TAGS and (
+            tag in ("header", "nav", "footer", "main", "aside", "article", "section", "dialog", "form")
+            or attrs_dict.get("id")
+            or attrs_dict.get("role")
+            or attrs_dict.get("aria-modal")
+            or any(
+                k in (attrs_dict.get("class") or "").lower()
+                for k in (
+                    "markdown-body",
+                    "pinned-item",
+                    "vcard",
+                    "h-card",
+                    "appheader",
+                    "header",
+                    "footer",
+                    "user-profile",
+                    "repo-list",
+                    "flash",
+                )
+            )
+        ):
+            self._region_stack.append(
+                {
+                    "tag": tag,
+                    "classes": (attrs_dict.get("class") or "").lower(),
+                    "id": (attrs_dict.get("id") or "").lower(),
+                    "role": (attrs_dict.get("role") or "").lower(),
+                }
+            )
+        if tag == "dialog" or attrs_dict.get("role", "").lower() == "dialog" or attrs_dict.get("aria-modal", "").lower() == "true":
+            self._register_component(
+                "dialog",
+                tag,
+                attrs_dict.get("role", "dialog").lower() or "dialog",
+                attrs_dict.get("aria-label") or attrs_dict.get("title") or None,
+                _build_selector(tag, attrs_dict),
+                attrs_dict,
+            )
         if tag == "picture":
             self._picture_depth += 1
 
@@ -958,7 +1216,15 @@ class WebsiteParser(HTMLParser):
             self._anchor_img_alt = []
         elif tag in _HEADING_TAGS:
             self._flush_section()
-            self._heading = {"heading": "", "heading_level": int(tag[1]), "text": ""}
+            sec_scope, sec_class, sec_prov = self._classify_context(attrs_dict)
+            self._heading = {
+                "heading": "",
+                "heading_level": int(tag[1]),
+                "text": "",
+                "content_scope": sec_scope,
+                "classification": sec_class,
+                "source_provenance": sec_prov,
+            }
             self._heading_done = False
             self._heading_text_parts = []
             self._section_text = []
@@ -1093,10 +1359,14 @@ class WebsiteParser(HTMLParser):
         if tag == "svg" and self._svg_depth > 0:
             self._svg_depth -= 1
 
-        if tag in ("header", "nav", "footer", "main", "aside"):
+        if tag in ("header", "nav", "footer", "main", "aside", "dialog"):
             if tag in self._context_stack:
                 idx = len(self._context_stack) - 1 - self._context_stack[::-1].index(tag)
                 self._context_stack.pop(idx)
+        for idx in range(len(self._region_stack) - 1, -1, -1):
+            if self._region_stack[idx]["tag"] == tag:
+                self._region_stack.pop(idx)
+                break
         if tag == "picture" and self._picture_depth > 0:
             self._picture_depth -= 1
 
@@ -1195,12 +1465,89 @@ def _extract_css_background_assets(css: str) -> list[str]:
     return urls
 
 
+def _is_shadow_token(prop: str, source_var: str | None) -> bool:
+    p = prop.lower()
+    sv = (source_var or "").lower()
+    return any(m in p for m in _SHADOW_MARKERS) or any(m in sv for m in _SHADOW_MARKERS)
+
+
+def _is_syntax_token(prop: str, source_var: str | None) -> bool:
+    p = prop.lower()
+    sv = (source_var or "").lower()
+    return any(m in p for m in _SYNTAX_MARKERS) or any(m in sv for m in _SYNTAX_MARKERS)
+
+
 def _extract_colors(
-    css: str, vars_map: dict[str, str]
+    css: str,
+    vars_map: dict[str, str],
+    computed_colors: list[tuple[str, str]] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     clean = _CSS_COMMENT_RE.sub(" ", css)
-    counts: Counter[tuple[str, str, bool, str | None]] = Counter()
-    normalized_meta: dict[str, tuple[str, tuple[int, int, int] | None, float]] = {}
+    raw_occurrence_count = 0
+
+    # Aggregate strictly by normalized RGBA/HEX value so duplicates are merged.
+    by_norm: dict[str, dict[str, Any]] = {}
+
+    def _record_color(
+        token: str,
+        prop: str,
+        is_grad: bool,
+        source_var: str | None,
+        *,
+        from_computed: bool = False,
+    ) -> None:
+        nonlocal raw_occurrence_count
+        norm, fmt, rgb, alpha = _normalize_color(token)
+        if not norm:
+            return
+        raw_occurrence_count += 1
+        is_trans = alpha == 0.0
+        is_overlay = 0.0 < alpha < 0.85
+        is_shadow = _is_shadow_token(prop, source_var)
+        is_syntax = _is_syntax_token(prop, source_var)
+
+        bucket = by_norm.get(norm)
+        if bucket is None:
+            by_norm[norm] = {
+                "raw_value": token,
+                "normalized_value": norm,
+                "format": fmt,
+                "rgb": rgb,
+                "alpha": alpha,
+                "css_property": prop,
+                "usage_count": 1,
+                "props_seen": {prop},
+                "is_transparent": is_trans,
+                "is_gradient_stop": is_grad,
+                "is_shadow": is_shadow,
+                "is_overlay": is_overlay,
+                "is_syntax_color": is_syntax,
+                "computed_validated": from_computed,
+                "source_variable": source_var,
+                "role": "transparent" if is_trans else ("gradient" if is_grad else "decorative"),
+                "provenance": "observed",
+                "confidence": None,
+            }
+        else:
+            bucket["usage_count"] += 1
+            bucket["props_seen"].add(prop)
+            if from_computed:
+                bucket["computed_validated"] = True
+            # If any non-shadow/non-syntax/non-gradient usage exists, clear those flags and prefer that property.
+            if not is_grad:
+                bucket["is_gradient_stop"] = False
+            if not is_shadow:
+                if bucket["is_shadow"]:
+                    bucket["css_property"] = prop
+                bucket["is_shadow"] = False
+            if not is_syntax:
+                if bucket["is_syntax_color"]:
+                    bucket["css_property"] = prop
+                bucket["is_syntax_color"] = False
+            if bucket["source_variable"] is None and source_var:
+                bucket["source_variable"] = source_var
+            if not is_shadow and not is_syntax and prop in ("background", "background-color", "color", "border-color"):
+                bucket["css_property"] = prop
 
     for prop_raw, val_raw in _CSS_DECL_RE.findall(clean):
         prop = prop_raw.strip().lower()
@@ -1208,91 +1555,92 @@ def _extract_colors(
             continue
         resolved_val, _, source_var = _resolve_css_vars(val_raw.strip(), vars_map)
 
-        # Separate gradient stops explicitly.
         gradient_spans: list[tuple[int, int]] = []
         for grad_match in _GRADIENT_RE.finditer(resolved_val):
             gradient_spans.append(grad_match.span())
             for color_match in _COLOR_TOKEN_RE.finditer(grad_match.group(0)):
                 token = color_match.group(0).strip().lower()
-                norm, fmt, rgb, alpha = _normalize_color(token)
-                normalized_meta[token] = (fmt, rgb, alpha)
-                counts[(token, prop, True, source_var)] += 1
+                _record_color(token, prop, True, source_var)
 
-        # Remaining non-gradient colors in declaration.
         for color_match in _COLOR_TOKEN_RE.finditer(resolved_val):
             pos = color_match.start()
             if any(start <= pos < end for start, end in gradient_spans):
                 continue
             token = color_match.group(0).strip().lower()
-            norm, fmt, rgb, alpha = _normalize_color(token)
-            normalized_meta[token] = (fmt, rgb, alpha)
-            counts[(token, prop, False, source_var)] += 1
+            _record_color(token, prop, False, source_var)
 
-    entries: list[dict[str, Any]] = []
-    for (token, prop, is_grad, source_var), usage in counts.most_common():
-        norm, fmt, rgb, alpha = _normalize_color(token)
-        is_transparent = alpha == 0.0
-        entries.append(
-            {
-                "raw_value": token,
-                "normalized_value": norm,
-                "format": fmt,
-                "rgb": rgb,
-                "alpha": alpha,
-                "css_property": prop,
-                "usage_count": usage,
-                "is_transparent": is_transparent,
-                "is_gradient_stop": is_grad,
-                "source_variable": source_var,
-                "role": "transparent" if is_transparent else ("gradient" if is_grad else "decorative"),
-                "provenance": "observed",
-                "confidence": None,
-            }
-        )
+    for raw_c, prop in computed_colors or []:
+        token = raw_c.strip().lower()
+        if token:
+            _record_color(token, prop.strip().lower(), False, None, from_computed=True)
 
-    # Assign semantic roles conservatively (never label everything as brand).
+    entries = sorted(
+        by_norm.values(),
+        key=lambda e: (e["computed_validated"], e["usage_count"]),
+        reverse=True,
+    )
+
+    # Assign semantic roles conservatively, excluding shadows, overlays, syntax colors, and gradients.
     assigned_roles: set[str] = set()
     assigned_norm_values: set[str] = set()
 
     def _assign_role(
-        role_name: str, candidate: dict[str, Any], confidence: float
+        role_name: str, candidate: dict[str, Any], base_confidence: float
     ) -> None:
-        if role_name in assigned_roles:
+        if role_name in assigned_roles or candidate["normalized_value"] in assigned_norm_values:
             return
+        conf = base_confidence
+        if candidate["computed_validated"]:
+            conf = min(0.95, round(conf + 0.12, 2))
+        if candidate["source_variable"]:
+            conf = min(0.95, round(conf + 0.05, 2))
         candidate["role"] = role_name
         candidate["provenance"] = "inferred"
-        candidate["confidence"] = confidence
+        candidate["confidence"] = conf
         assigned_roles.add(role_name)
         assigned_norm_values.add(candidate["normalized_value"])
 
-    opaque = [
-        e for e in entries if not e["is_transparent"] and not e["is_gradient_stop"] and e["rgb"] is not None
+    semantic_candidates = [
+        e
+        for e in entries
+        if not e["is_transparent"]
+        and not e["is_gradient_stop"]
+        and not e["is_shadow"]
+        and not e["is_overlay"]
+        and not e["is_syntax_color"]
+        and e["rgb"] is not None
     ]
 
-    # 1. Background: highest-usage background declaration (prefer light/neutral).
+    # 1. Background: prefer computed-validated or highest-usage background declaration.
     bg_candidates = [
-        e for e in opaque if e["css_property"] in ("background", "background-color")
+        e
+        for e in semantic_candidates
+        if e["css_property"] in ("background", "background-color")
+        or "background-color" in e["props_seen"]
+        or "background" in e["props_seen"]
     ]
     if bg_candidates:
         _assign_role("background", bg_candidates[0], 0.78)
     else:
-        lights = [e for e in opaque if _color_luminance(e["rgb"]) >= 0.8]
+        lights = [e for e in semantic_candidates if _color_luminance(e["rgb"]) >= 0.8]
         if lights:
             _assign_role("background", lights[0], 0.62)
 
-    # 2. Text: highest-usage foreground `color` declaration.
+    # 2. Text: prefer computed-validated or highest-usage foreground `color` declaration.
     text_candidates = [
         e
-        for e in opaque
-        if e["css_property"] == "color" and e["normalized_value"] not in assigned_norm_values
+        for e in semantic_candidates
+        if ("color" in e["props_seen"] or e["css_property"] == "color")
+        and e["normalized_value"] not in assigned_norm_values
     ]
     if text_candidates:
         _assign_role("text", text_candidates[0], 0.78)
     else:
         darks = [
             e
-            for e in opaque
-            if _color_luminance(e["rgb"]) <= 0.25 and e["normalized_value"] not in assigned_norm_values
+            for e in semantic_candidates
+            if _color_luminance(e["rgb"]) <= 0.25
+            and e["normalized_value"] not in assigned_norm_values
         ]
         if darks:
             _assign_role("text", darks[0], 0.6)
@@ -1300,35 +1648,59 @@ def _extract_colors(
     # 3. Border: highest-usage border/outline color.
     border_candidates = [
         e
-        for e in opaque
-        if e["css_property"].startswith(("border", "outline"))
+        for e in semantic_candidates
+        if any(p.startswith(("border", "outline")) for p in e["props_seen"])
         and e["normalized_value"] not in assigned_norm_values
     ]
     if border_candidates:
         _assign_role("border", border_candidates[0], 0.75)
 
-    # 4. Primary / Secondary / Accent: distinct saturated non-neutral colors.
+    # 4. CTA: saturated color observed on CTA/button computed styles or btn/cta variables.
+    cta_candidates = [
+        e
+        for e in semantic_candidates
+        if e["normalized_value"] not in assigned_norm_values
+        and _color_saturation(e["rgb"]) >= 0.25
+        and (
+            "cta-background" in e["props_seen"]
+            or (
+                e["source_variable"]
+                and any(tok in e["source_variable"].lower() for tok in ("btn", "cta", "action"))
+            )
+        )
+    ]
+    if cta_candidates:
+        _assign_role("cta", cta_candidates[0], 0.72)
+
+    # 5. Primary / Secondary / Accent: require sufficient evidence (usage >= 2 or computed_validated).
     saturated = sorted(
         [
             e
-            for e in opaque
+            for e in semantic_candidates
             if e["normalized_value"] not in assigned_norm_values
             and _color_saturation(e["rgb"]) >= 0.25
         ],
-        key=lambda e: (_color_saturation(e["rgb"]) * 0.6 + min(e["usage_count"], 10) / 10.0 * 0.4),
+        key=lambda e: (
+            e["computed_validated"],
+            _color_saturation(e["rgb"]) * 0.6 + min(e["usage_count"], 10) / 10.0 * 0.4,
+        ),
         reverse=True,
     )
-    seen_role_hex: set[str] = set()
-    for role_name, confidence in (("primary", 0.65), ("secondary", 0.55), ("accent", 0.5)):
+    for role_name, confidence, min_evidence in (
+        ("primary", 0.68, True),
+        ("secondary", 0.58, True),
+        ("accent", 0.5, False),
+    ):
         for candidate in saturated:
-            if candidate["normalized_value"] in seen_role_hex:
+            if candidate["normalized_value"] in assigned_norm_values:
+                continue
+            if min_evidence and not (candidate["computed_validated"] or candidate["usage_count"] >= 2):
                 continue
             _assign_role(role_name, candidate, confidence)
-            seen_role_hex.add(candidate["normalized_value"])
             break
 
     stats = {
-        "raw_colors": len(entries),
+        "raw_colors": raw_occurrence_count,
         "semantic_color_tokens": len(assigned_roles),
         "transparent_colors": sum(1 for e in entries if e["is_transparent"]),
         "gradient_colors": sum(1 for e in entries if e["is_gradient_stop"]),
@@ -1336,14 +1708,24 @@ def _extract_colors(
 
     output = [
         {
-            "value": _observed(e["raw_value"], _METHOD_CSS),
-            "css_property": _observed(e["css_property"], _METHOD_CSS),
+            "value": _observed(
+                e["raw_value"],
+                _METHOD_PLAYWRIGHT if e["computed_validated"] and e["usage_count"] == 1 else _METHOD_CSS,
+            ),
+            "css_property": _observed(
+                e["css_property"],
+                _METHOD_PLAYWRIGHT if e["computed_validated"] and e["usage_count"] == 1 else _METHOD_CSS,
+            ),
             "usage_count": _observed(e["usage_count"], _METHOD_CSS),
             "normalized_value": e["normalized_value"],
             "format": e["format"],
             "role": e["role"],
             "is_transparent": e["is_transparent"],
             "is_gradient_stop": e["is_gradient_stop"],
+            "is_shadow": e["is_shadow"],
+            "is_overlay": e["is_overlay"],
+            "is_syntax_color": e["is_syntax_color"],
+            "computed_validated": e["computed_validated"],
             "source_variable": e["source_variable"],
             "provenance": e["provenance"],
             "confidence": e["confidence"],
@@ -1523,6 +1905,7 @@ def build_analysis_payload(
     external_css_error: str | None = None,
     asset_verification: dict[str, dict[str, Any]] | None = None,
     browser_result: dict[str, Any] | None = None,
+    max_verified_assets: int = MAX_VERIFIED_ASSETS,
 ) -> dict[str, Any]:
     """Parse an HTML document into an ``AnalysisResult``-shaped payload."""
     parser = WebsiteParser(base_url=final_url)
@@ -1540,36 +1923,17 @@ def build_analysis_payload(
         parser._register_asset(bg_url, source_type="css_background")  # noqa: SLF001
 
     vars_map = _collect_css_vars(css)
-    colors, color_stats = _extract_colors(css, vars_map)
+    computed_colors = (
+        browser_result.get("computed_colors", [])
+        if browser_result and browser_result.get("status") == "verified"
+        else None
+    )
+    colors, color_stats = _extract_colors(css, vars_map, computed_colors=computed_colors)
     typography, typo_stats = _extract_typography(css, vars_map)
 
-    # Merge computed browser colors/fonts if Playwright rendering succeeded.
+    # Merge computed browser typography/fonts/loaded_font_faces if Playwright rendering succeeded.
+    typography_method = _METHOD_CSS
     if browser_result and browser_result.get("status") == "verified":
-        existing_norms = {c["normalized_value"] for c in colors if c.get("normalized_value")}
-        for raw_c, prop in browser_result.get("computed_colors", []):
-            norm, fmt, _, alpha = _normalize_color(raw_c)
-            if norm in existing_norms:
-                continue
-            existing_norms.add(norm)
-            is_trans = alpha == 0.0
-            colors.append(
-                {
-                    "value": _observed(raw_c, _METHOD_PLAYWRIGHT),
-                    "css_property": _observed(prop, _METHOD_PLAYWRIGHT),
-                    "usage_count": _observed(1, _METHOD_PLAYWRIGHT),
-                    "normalized_value": norm,
-                    "format": fmt,
-                    "role": "transparent" if is_trans else "decorative",
-                    "is_transparent": is_trans,
-                    "is_gradient_stop": False,
-                    "source_variable": None,
-                    "provenance": "observed",
-                    "confidence": None,
-                }
-            )
-        color_stats["raw_colors"] = len(colors)
-        color_stats["transparent_colors"] = sum(1 for c in colors if c["is_transparent"])
-
         known_fonts = {f.lower() for f in typography["resolved_font_families"]}
         for font in browser_result.get("computed_fonts", []):
             if font.lower() in _GENERIC_FONTS:
@@ -1578,7 +1942,83 @@ def build_analysis_payload(
                 typography["resolved_font_families"].append(font)
                 typography["font_families"]["value"].append(font)
                 known_fonts.add(font.lower())
+                typography_method = _METHOD_PLAYWRIGHT
+        for face in browser_result.get("loaded_font_faces", []):
+            if isinstance(face, dict) and face.get("family"):
+                typography.setdefault("loaded_font_faces", []).append(
+                    {
+                        "family": str(face["family"]),
+                        "status": str(face.get("status") or "loaded"),
+                        "weight": str(face["weight"]) if face.get("weight") is not None else None,
+                        "style": str(face["style"]) if face.get("style") is not None else None,
+                    }
+                )
+        computed_typo = browser_result.get("computed_typography") or {}
+        if computed_typo:
+            typography_method = _METHOD_PLAYWRIGHT
+            existing_sizes = set(typography["font_sizes_px"]["value"])
+            for s in computed_typo.get("font_sizes_px", []):
+                if isinstance(s, (int, float)):
+                    existing_sizes.add(round(float(s), 2))
+            typography["font_sizes_px"]["value"] = sorted(existing_sizes)
+
+            existing_weights = set(typography["font_weights"]["value"])
+            for w in computed_typo.get("font_weights", []):
+                if isinstance(w, int):
+                    existing_weights.add(w)
+            typography["font_weights"]["value"] = sorted(existing_weights)
+
+            existing_lh = set(typography["line_heights_px"]["value"])
+            for lh in computed_typo.get("line_heights_px", []):
+                if isinstance(lh, (int, float)):
+                    existing_lh.add(round(float(lh), 2))
+            typography["line_heights_px"]["value"] = sorted(existing_lh)
+
+            known_ls = {x.lower() for x in typography["letter_spacings"]}
+            for ls in computed_typo.get("letter_spacings", []):
+                ls_s = str(ls).strip().lower()
+                if ls_s and ls_s not in known_ls:
+                    typography["letter_spacings"].append(ls_s)
+                    known_ls.add(ls_s)
+
+            seen_h = {(h["category"], h["selector"]) for h in typography["hierarchy"]}
+            for entry in computed_typo.get("hierarchy", []):
+                key = (entry["category"], entry["selector"])
+                if key not in seen_h and len(typography["hierarchy"]) < 30:
+                    seen_h.add(key)
+                    typography["hierarchy"].append(entry)
+
         typo_stats["resolved_font_families"] = len(typography["resolved_font_families"])
+
+    unavailable_typo: list[str] = []
+    if not typography["resolved_font_families"]:
+        unavailable_typo.append("font_families")
+    if not typography["font_sizes_px"]["value"]:
+        unavailable_typo.append("font_sizes_px")
+    if not typography["font_weights"]["value"]:
+        unavailable_typo.append("font_weights")
+    if not typography["line_heights_px"]["value"]:
+        unavailable_typo.append("line_heights_px")
+    if not typography["letter_spacings"]:
+        unavailable_typo.append("letter_spacings")
+    typography["unavailable_fields"] = unavailable_typo
+
+    if typo_stats["raw_font_declarations"] == 0 and typography["resolved_font_families"]:
+        typography["source_summary"] = (
+            "Resolved from Playwright computed browser styles "
+            "(0 static CSS font-family declarations parsed)."
+        )
+    elif typo_stats["raw_font_declarations"] > 0 and typography_method == _METHOD_PLAYWRIGHT:
+        typography["source_summary"] = (
+            f"Combined {typo_stats['raw_font_declarations']} static CSS declaration(s) "
+            "with Playwright computed browser styles."
+        )
+    elif typo_stats["raw_font_declarations"] > 0:
+        typography["source_summary"] = (
+            f"Parsed from {typo_stats['raw_font_declarations']} static CSS font-family declaration(s)."
+        )
+    else:
+        typography["source_summary"] = "NOT OBSERVED (no static or computed typography styles resolved)."
 
     # Merge asset verification results without fabricating verification.
     if asset_verification:
@@ -1587,8 +2027,33 @@ def build_analysis_payload(
             if info:
                 asset["verification_status"] = info.get("status", "unverified")
                 asset["http_status"] = info.get("http_status")
+                asset["final_url"] = info.get("final_url")
                 asset["content_type"] = info.get("content_type")
                 asset["verification_error"] = info.get("error")
+
+    # Cross-check Playwright real failed network requests for any unverified assets.
+    if browser_result and browser_result.get("status") == "verified":
+        failed_map: dict[str, int] = {}
+        for item in browser_result.get("failed_requests", []):
+            parts = str(item).split(" ", 1)
+            if len(parts) == 2 and parts[0].isdigit():
+                failed_map[parts[1].strip()] = int(parts[0])
+        for asset in parser.assets:
+            if asset["verification_status"] in ("unverified", "skipped"):
+                norm_u = asset.get("normalized_url") or ""
+                if norm_u in failed_map:
+                    code = failed_map[norm_u]
+                    asset["http_status"] = code
+                    asset["final_url"] = norm_u
+                    if code in (401, 403, 429):
+                        asset["verification_status"] = "blocked"
+                        asset["verification_error"] = f"Browser observed HTTP {code}"
+                    else:
+                        asset["verification_status"] = "broken"
+                        asset["verification_error"] = f"Browser observed HTTP {code}"
+
+    # Sort assets by priority so visible portfolio/README assets appear first.
+    parser.assets.sort(key=lambda a: (a.get("priority_rank") if a.get("priority_rank") is not None else 2))
 
     counts: dict[str, int] = {}
     limits_hit: list[str] = []
@@ -1607,15 +2072,15 @@ def build_analysis_payload(
     tags = _cap(parser.tags, "tags", counts, limits_hit)
     typography["font_families"] = _observed(
         _cap(list(typography["font_families"]["value"]), "font_families", counts, limits_hit),
-        _METHOD_CSS,
+        typography_method,
     )
     typography["font_sizes_px"] = _observed(
         _cap(list(typography["font_sizes_px"]["value"]), "font_sizes_px", counts, limits_hit),
-        _METHOD_CSS,
+        typography_method,
     )
     typography["font_weights"] = _observed(
         _cap(list(typography["font_weights"]["value"]), "font_weights", counts, limits_hit),
-        _METHOD_CSS,
+        typography_method,
     )
     typography["line_heights_px"] = _observed(
         _cap(
@@ -1624,7 +2089,7 @@ def build_analysis_payload(
             counts,
             limits_hit,
         ),
-        _METHOD_CSS,
+        typography_method,
     )
 
     warnings: list[dict[str, Any]] = list(parser.parser_warnings)
@@ -1670,6 +2135,18 @@ def build_analysis_payload(
     unverified_assets = sum(
         1 for a in parser.assets if a["verification_status"] in ("unverified", "skipped")
     )
+    asset_cap_reached = raw_asset_count > max_verified_assets and unverified_assets > 0
+    if asset_cap_reached:
+        warnings.append(
+            {
+                "code": "asset_verification_cap_reached",
+                "message": (
+                    f"Asset verification cap of {max_verified_assets} reached; "
+                    f"{unverified_assets} lower-priority asset(s) remain unverified."
+                ),
+                "provenance": "observed",
+            }
+        )
 
     if broken_assets:
         warnings.append(
@@ -1717,10 +2194,27 @@ def build_analysis_payload(
                 }
             )
 
+    website_owned_links = sum(
+        1 for n in parser.navigation if n.get("content_scope", "website_owned") == "website_owned"
+    )
+    platform_chrome_links = sum(
+        1 for n in parser.navigation if n.get("content_scope") == "platform_chrome"
+    )
+    website_owned_sections = sum(
+        1 for s in parser.sections if s.get("content_scope", "website_owned") == "website_owned"
+    )
+    platform_chrome_sections = sum(
+        1 for s in parser.sections if s.get("content_scope") == "platform_chrome"
+    )
+
     metrics = {
         "total_links": parser.total_links,
         "unique_links": raw_nav_count,
         "duplicate_links_removed": parser.duplicate_links_removed,
+        "website_owned_links": website_owned_links,
+        "platform_chrome_links": platform_chrome_links,
+        "website_owned_sections": website_owned_sections,
+        "platform_chrome_sections": platform_chrome_sections,
         "raw_colors": color_stats["raw_colors"],
         "semantic_color_tokens": color_stats["semantic_color_tokens"],
         "transparent_colors": color_stats["transparent_colors"],
@@ -1735,6 +2229,8 @@ def build_analysis_payload(
         "broken_assets": broken_assets,
         "blocked_assets": blocked_assets,
         "unverified_assets": unverified_assets,
+        "asset_verification_cap": max_verified_assets,
+        "asset_verification_cap_reached": asset_cap_reached,
         "analysis_mode": "browser_verified" if browser_status == "verified" else "static",
         "browser_status": browser_status,
         "browser_skip_reason": browser_skip_reason,
@@ -1772,6 +2268,9 @@ def build_analysis_payload(
                     "occurrences": item["occurrences"],
                     "is_external": item["is_external"],
                     "accessible_name": item["accessible_name"],
+                    "content_scope": item.get("content_scope", "website_owned"),
+                    "classification": item.get("classification"),
+                    "source_provenance": item.get("source_provenance"),
                 }
                 for item in navigation
             ]
@@ -1782,11 +2281,14 @@ def build_analysis_payload(
                     "heading": _observed(item["heading"]),
                     "heading_level": _observed(item["heading_level"]),
                     "text": _observed(item["text"]),
+                    "content_scope": item.get("content_scope", "website_owned"),
+                    "classification": item.get("classification"),
+                    "source_provenance": item.get("source_provenance"),
                 }
                 for item in sections
             ]
         ),
-        "typography": _observed(typography, _METHOD_CSS),
+        "typography": _observed(typography, typography_method),
         "colors": _observed(colors, _METHOD_CSS),
         "layout": layout_obs,
         "assets": _observed(
@@ -1797,11 +2299,14 @@ def build_analysis_payload(
                     "rendered_width_px": _inferred(0.0, 0.1, "static-html-no-layout"),
                     "rendered_height_px": _inferred(0.0, 0.1, "static-html-no-layout"),
                     "normalized_url": item["normalized_url"],
+                    "final_url": item.get("final_url"),
                     "source_type": item["source_type"],
                     "loading": item["loading"],
                     "declared_width": item["declared_width"],
                     "declared_height": item["declared_height"],
                     "occurrences": item["occurrences"],
+                    "content_scope": item.get("content_scope", "website_owned"),
+                    "priority_rank": item.get("priority_rank"),
                     "verification_status": item["verification_status"],
                     "http_status": item["http_status"],
                     "content_type": item["content_type"],
@@ -1847,6 +2352,8 @@ def build_analysis_payload(
                         "selector": button["selector"],
                         "href": button["href"],
                         "occurrences": button["occurrences"],
+                        "content_scope": button.get("content_scope", "website_owned"),
+                        "classification": button.get("classification"),
                         "attributes": button["attributes"],
                     }
                     for button in buttons
@@ -1928,7 +2435,10 @@ async def _fetch_external_css(
 
 
 async def verify_asset_urls(
-    client: httpx.AsyncClient, urls: list[str]
+    client: httpx.AsyncClient,
+    urls: list[str],
+    *,
+    max_verified_assets: int = MAX_VERIFIED_ASSETS,
 ) -> dict[str, dict[str, Any]]:
     """Verify referenced asset URLs with bounded concurrency and SSRF checks."""
     results: dict[str, dict[str, Any]] = {}
@@ -1947,6 +2457,7 @@ async def verify_asset_urls(
             results[target_url] = {
                 "status": "unverified",
                 "http_status": None,
+                "final_url": None,
                 "content_type": None,
                 "error": "Inline data URI (not fetched over network).",
             }
@@ -1955,6 +2466,7 @@ async def verify_asset_urls(
             results[target_url] = {
                 "status": "skipped",
                 "http_status": None,
+                "final_url": None,
                 "content_type": None,
                 "error": "Non-HTTP(S) asset URL.",
             }
@@ -1963,6 +2475,7 @@ async def verify_asset_urls(
             results[target_url] = {
                 "status": "blocked",
                 "http_status": None,
+                "final_url": None,
                 "content_type": None,
                 "error": "Blocked by SSRF policy.",
             }
@@ -1993,6 +2506,7 @@ async def verify_asset_urls(
                     results[target_url] = {
                         "status": "broken",
                         "http_status": None,
+                        "final_url": current,
                         "content_type": None,
                         "error": f"Request failed: {type(exc).__name__}",
                     }
@@ -2005,6 +2519,7 @@ async def verify_asset_urls(
                         results[target_url] = {
                             "status": "broken",
                             "http_status": status_code,
+                            "final_url": current,
                             "content_type": content_type,
                             "error": "Invalid redirect URL.",
                         }
@@ -2013,6 +2528,7 @@ async def verify_asset_urls(
                         results[target_url] = {
                             "status": "blocked",
                             "http_status": status_code,
+                            "final_url": next_url,
                             "content_type": content_type,
                             "error": "Redirect target blocked by SSRF policy.",
                         }
@@ -2024,6 +2540,7 @@ async def verify_asset_urls(
                     results[target_url] = {
                         "status": "verified",
                         "http_status": status_code,
+                        "final_url": current,
                         "content_type": content_type,
                         "error": None,
                     }
@@ -2031,6 +2548,7 @@ async def verify_asset_urls(
                     results[target_url] = {
                         "status": "blocked",
                         "http_status": status_code,
+                        "final_url": current,
                         "content_type": content_type,
                         "error": f"HTTP {status_code} access denied/rate-limited.",
                     }
@@ -2038,6 +2556,7 @@ async def verify_asset_urls(
                     results[target_url] = {
                         "status": "broken",
                         "http_status": status_code,
+                        "final_url": current,
                         "content_type": content_type,
                         "error": f"HTTP {status_code}",
                     }
@@ -2046,17 +2565,20 @@ async def verify_asset_urls(
             results[target_url] = {
                 "status": "broken",
                 "http_status": None,
+                "final_url": current,
                 "content_type": None,
                 "error": "Too many redirects.",
             }
 
-    to_check = unique_urls[:MAX_VERIFIED_ASSETS]
-    for skipped_url in unique_urls[MAX_VERIFIED_ASSETS:]:
+    cap = max(1, max_verified_assets)
+    to_check = unique_urls[:cap]
+    for skipped_url in unique_urls[cap:]:
         results[skipped_url] = {
-            "status": "skipped",
+            "status": "unverified",
             "http_status": None,
+            "final_url": None,
             "content_type": None,
-            "error": f"Skipped (exceeds verification cap of {MAX_VERIFIED_ASSETS} assets).",
+            "error": f"Unverified (exceeds verification cap of {cap} assets).",
         }
 
     if to_check:
@@ -2182,31 +2704,101 @@ def run_browser_analysis(
                 page.goto(url, wait_until="domcontentloaded", timeout=BROWSER_TIMEOUT_MS)
                 page.wait_for_timeout(500)
 
-                # Extract computed colors & fonts on desktop viewport.
+                # Extract computed colors, fonts, loaded font faces, and typography hierarchy on desktop viewport.
                 computed = page.evaluate(
                     """() => {
                         const colors = [];
                         const fonts = new Set();
-                        const sampleSelectors = ['body', 'header', 'nav', 'main', 'h1', 'h2', 'p', 'a', 'button'];
-                        for (const sel of sampleSelectors) {
+                        const fontSizes = new Set();
+                        const fontWeights = new Set();
+                        const lineHeights = new Set();
+                        const letterSpacings = new Set();
+                        const hierarchy = [];
+                        const sampleSelectors = [
+                            ['body', 'body'],
+                            ['h1', 'heading'],
+                            ['h2', 'heading'],
+                            ['h3', 'heading'],
+                            ['h4', 'heading'],
+                            ['p', 'body'],
+                            ['a', 'label'],
+                            ['button', 'button'],
+                            ['label', 'label'],
+                            ['header', 'other'],
+                            ['nav', 'other'],
+                            ['main', 'other'],
+                        ];
+                        for (const [sel, cat] of sampleSelectors) {
                             const el = document.querySelector(sel);
                             if (!el) continue;
                             const s = getComputedStyle(el);
                             if (s.color) colors.push([s.color, 'color']);
-                            if (s.backgroundColor) colors.push([s.backgroundColor, 'background-color']);
+                            if (s.backgroundColor) {
+                                colors.push([s.backgroundColor, sel === 'button' ? 'cta-background' : 'background-color']);
+                            }
                             if (s.borderTopColor && s.borderTopWidth !== '0px') {
                                 colors.push([s.borderTopColor, 'border-color']);
                             }
+                            let primaryFont = null;
                             if (s.fontFamily) {
                                 const first = s.fontFamily.split(',')[0].trim().replace(/^['"]|['"]$/g, '');
-                                if (first) fonts.add(first);
+                                if (first) {
+                                    fonts.add(first);
+                                    primaryFont = first;
+                                }
+                            }
+                            const fsPx = parseFloat(s.fontSize);
+                            if (!Number.isNaN(fsPx) && fsPx > 0) fontSizes.add(Math.round(fsPx * 100) / 100);
+                            const fwNum = parseInt(s.fontWeight, 10);
+                            if (!Number.isNaN(fwNum)) fontWeights.add(fwNum);
+                            const lhPx = parseFloat(s.lineHeight);
+                            if (!Number.isNaN(lhPx) && lhPx > 0) lineHeights.add(Math.round(lhPx * 100) / 100);
+                            if (s.letterSpacing) letterSpacings.add(s.letterSpacing.toLowerCase());
+                            if (cat !== 'other') {
+                                hierarchy.push({
+                                    category: cat,
+                                    selector: sel,
+                                    font_family: primaryFont,
+                                    font_size_px: !Number.isNaN(fsPx) ? Math.round(fsPx * 100) / 100 : null,
+                                    font_weight: !Number.isNaN(fwNum) ? fwNum : null,
+                                    line_height: s.lineHeight || null,
+                                    letter_spacing: s.letterSpacing || null,
+                                    provenance: 'observed',
+                                    source: 'playwright-computed',
+                                });
                             }
                         }
-                        return { colors: colors.slice(0, 24), fonts: Array.from(fonts).slice(0, 12) };
+                        const loadedFaces = [];
+                        try {
+                            for (const face of document.fonts) {
+                                if (face.status === 'loaded') {
+                                    loadedFaces.push({
+                                        family: String(face.family || '').replace(/^['"]|['"]$/g, ''),
+                                        status: face.status,
+                                        weight: String(face.weight || ''),
+                                        style: String(face.style || ''),
+                                    });
+                                }
+                            }
+                        } catch (_) {}
+                        return {
+                            colors: colors.slice(0, 36),
+                            fonts: Array.from(fonts).slice(0, 12),
+                            loadedFaces: loadedFaces.slice(0, 20),
+                            computedTypography: {
+                                font_sizes_px: Array.from(fontSizes).sort((a, b) => a - b),
+                                font_weights: Array.from(fontWeights).sort((a, b) => a - b),
+                                line_heights_px: Array.from(lineHeights).sort((a, b) => a - b),
+                                letter_spacings: Array.from(letterSpacings).slice(0, 10),
+                                hierarchy: hierarchy,
+                            },
+                        };
                     }"""
                 )
                 computed_colors = [(str(c[0]), str(c[1])) for c in computed.get("colors", [])]
                 computed_fonts = [str(f) for f in computed.get("fonts", [])]
+                loaded_font_faces = list(computed.get("loadedFaces", []))
+                computed_typography = dict(computed.get("computedTypography", {}))
 
                 for label, width, height in BROWSER_VIEWPORTS:
                     page.set_viewport_size({"width": width, "height": height})
@@ -2224,6 +2816,34 @@ def run_browser_analysis(
                                 const r = h.getBoundingClientRect();
                                 return r.width > 0 && r.height > 0;
                             }).length;
+                            const mainEl = document.querySelector('main, [role="main"], .container-xl') || document.body;
+                            const contentWidth = mainEl ? Math.round(mainEl.getBoundingClientRect().width) : Math.round(window.innerWidth);
+                            const spacingSet = new Set();
+                            for (const sec of Array.from(document.querySelectorAll('section, article, main > div')).slice(0, 16)) {
+                                const st = getComputedStyle(sec);
+                                for (const prop of ['marginBottom', 'paddingTop', 'paddingBottom', 'rowGap', 'gap']) {
+                                    const v = parseFloat(st[prop]);
+                                    if (!Number.isNaN(v) && v > 0 && v <= 200) spacingSet.add(Math.round(v));
+                                }
+                            }
+                            const gridColsSet = new Set();
+                            for (const el of Array.from(document.querySelectorAll('*')).slice(0, 250)) {
+                                const st = getComputedStyle(el);
+                                if (st.display === 'grid' && st.gridTemplateColumns && st.gridTemplateColumns !== 'none') {
+                                    const cols = st.gridTemplateColumns.trim().split(/\\s+/).length;
+                                    if (cols > 0 && cols <= 12) gridColsSet.add(cols);
+                                }
+                            }
+                            const h1 = document.querySelector('h1');
+                            const body = document.body;
+                            const h1St = h1 ? getComputedStyle(h1) : null;
+                            const bSt = body ? getComputedStyle(body) : null;
+                            const typoSummary = {
+                                heading_font_size_px: h1St ? Math.round(parseFloat(h1St.fontSize) * 100) / 100 : null,
+                                heading_line_height_px: h1St && !Number.isNaN(parseFloat(h1St.lineHeight)) ? Math.round(parseFloat(h1St.lineHeight) * 100) / 100 : null,
+                                body_font_size_px: bSt ? Math.round(parseFloat(bSt.fontSize) * 100) / 100 : null,
+                                body_line_height_px: bSt && !Number.isNaN(parseFloat(bSt.lineHeight)) ? Math.round(parseFloat(bSt.lineHeight) * 100) / 100 : null,
+                            };
                             return {
                                 scrollWidth: Math.round(document.documentElement.scrollWidth),
                                 scrollHeight: Math.round(document.documentElement.scrollHeight),
@@ -2231,6 +2851,10 @@ def run_browser_analysis(
                                 innerHeight: Math.round(window.innerHeight),
                                 navVisible,
                                 headings,
+                                contentWidth,
+                                spacings: Array.from(spacingSet).sort((a, b) => a - b).slice(0, 12),
+                                gridColumns: Array.from(gridColsSet).sort((a, b) => a - b),
+                                typoSummary,
                             };
                         }"""
                     )
@@ -2260,6 +2884,10 @@ def run_browser_analysis(
                             "screenshot_url": shot_url,
                             "document_width_px": int(metrics["scrollWidth"]),
                             "document_height_px": int(metrics["scrollHeight"]),
+                            "content_width_px": int(metrics["contentWidth"]),
+                            "section_spacings_px": [float(s) for s in metrics.get("spacings", [])],
+                            "grid_columns": [int(c) for c in metrics.get("gridColumns", [])],
+                            "typography_summary": metrics.get("typoSummary"),
                             "console_error_count": len(console_errors),
                             "failed_request_count": len(failed_requests),
                             "status": "verified",
@@ -2279,7 +2907,10 @@ def run_browser_analysis(
                                 _METHOD_PLAYWRIGHT,
                             ),
                             "horizontal_overflow": _observed(overflow, _METHOD_PLAYWRIGHT),
-                            "spacing_px": _observed([], _METHOD_PLAYWRIGHT),
+                            "spacing_px": _observed(
+                                [float(s) for s in metrics.get("spacings", [])],
+                                _METHOD_PLAYWRIGHT,
+                            ),
                         }
                     )
             finally:
@@ -2295,6 +2926,8 @@ def run_browser_analysis(
             "failed_requests": failed_requests,
             "computed_colors": [],
             "computed_fonts": [],
+            "loaded_font_faces": [],
+            "computed_typography": {},
         }
 
     return {
@@ -2306,6 +2939,8 @@ def run_browser_analysis(
         "failed_requests": failed_requests,
         "computed_colors": computed_colors,
         "computed_fonts": computed_fonts,
+        "loaded_font_faces": loaded_font_faces,
+        "computed_typography": computed_typography,
     }
 
 
@@ -2325,6 +2960,7 @@ class WebsiteAnalyzer:
         analysis_id: str | None = None,
         enable_browser: bool = True,
         verify_assets: bool = True,
+        max_verified_assets: int = MAX_VERIFIED_ASSETS,
     ) -> dict[str, Any]:
         if not is_safe_url(url):
             raise ValueError("Unsafe URL: the address is not permitted for analysis.")
@@ -2395,8 +3031,14 @@ class WebsiteAnalyzer:
                 )
                 for bg_url in _extract_css_background_assets(css_combined):
                     preview_parser._register_asset(bg_url, source_type="css_background")  # noqa: SLF001
-                asset_urls = [a["normalized_url"] for a in preview_parser.assets]
-                asset_verification = await verify_asset_urls(client, asset_urls)
+                prioritized_assets = sorted(
+                    preview_parser.assets,
+                    key=lambda a: (a.get("priority_rank") if a.get("priority_rank") is not None else 2),
+                )
+                asset_urls = [a["normalized_url"] for a in prioritized_assets]
+                asset_verification = await verify_asset_urls(
+                    client, asset_urls, max_verified_assets=max_verified_assets
+                )
 
         browser_result: dict[str, Any] | None = None
         if enable_browser:
@@ -2425,4 +3067,5 @@ class WebsiteAnalyzer:
             external_css_error=css_error,
             asset_verification=asset_verification,
             browser_result=browser_result,
+            max_verified_assets=max_verified_assets,
         )
