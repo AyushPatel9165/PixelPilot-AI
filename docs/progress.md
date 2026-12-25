@@ -36,7 +36,7 @@ secrets, `apps/api/data/`, `PixelPilot-AI/` or patch files; do not push.
 - [x] 4. Figma (`buildLayout`) — clear layer names, components + instances
       for blocks that really repeat, colour variables, text styles, images,
       Auto Layout where the source uses flexbox without moving elements.
-- [ ] 5. Figma tests — test `buildLayout` with a mock `figma` object.
+- [x] 5. Figma tests — test `buildLayout` with a mock `figma` object.
 - [ ] 6. Validation — web UI and exported report show every
       design-validation check with status and reason.
 - [ ] 7. Screenshot reference — use a vision model only if already
@@ -101,3 +101,15 @@ secrets, `apps/api/data/`, `PixelPilot-AI/` or patch files; do not push.
   else `color/<hex>`. Text nodes now apply line-height/letter-spacing
   and carry their text as the layer name. Plugin tests still 5/5;
   backend 282 passed.
+- Item 5 (done): extended the mock `figma` in `code.test.mjs` (variable
+  collections/creation/binding, text styles, image creation + base64
+  decode, SVG node creation, instance subtree cloning) and added four
+  `buildLayout` tests over a synthetic captured-layout payload:
+  Auto Layout applied to flex frames without moving captured positions;
+  semantic colour variables (`brand`), text styles and line-height,
+  IMAGE paint; structural instancing (3 cards → 1 master + 2 instances)
+  with per-instance text overrides; descriptive layer names. Writing
+  these tests exposed several lost edits in `code.js` from Item 4
+  (missing declarations, repeat-detection block, report counter, paint
+  variable naming) — all restored, verified present in the amended
+  Item 4 commit, and now locked in by the tests. Plugin suite: 9/9.
