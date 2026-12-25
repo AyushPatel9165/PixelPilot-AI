@@ -136,7 +136,7 @@ def build_design_validation(session: Session, project_id: UUID) -> dict:
     if len(color_entries) < 3:
         checks.append(_entry(
             "color_tokens", "Color tokens valid", "failed",
-            f"Only {len(color_entries)} color(s) extracted — need at least3.",
+            f"Only {len(color_entries)} color(s) extracted — need at least 3.",
         ))
     elif invalid:
         checks.append(_entry(
