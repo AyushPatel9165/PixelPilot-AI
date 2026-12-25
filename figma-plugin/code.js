@@ -283,6 +283,56 @@ function parseColor(value) {
   return { color: { r: p[0] / 255, g: p[1] / 255, b: p[2] / 255 }, opacity: a };
 }
 
+function px(value) {
+  const n = Number(String(value || "").replace("px", "").trim());
+  return Number.isFinite(n) ? n : 0;
+}
+
+function figmaAlign(cssValue) {
+  const v = String(cssValue || "").trim().toLowerCase();
+  const map = {
+    "flex-start": "MIN", "start": "MIN",
+    "flex-end": "MAX", "end": "MAX",
+    "center": "CENTER",
+    "space-between": "SPACE_BETWEEN",
+    "space-around": "SPACE_AROUND",
+    "space-evenly": "SPACE_EVENLY",
+    "stretch": "STRETCH", "baseline": "BASELINE",
+  };
+  return map[v] || null;
+}
+
+// Apply Figma Auto Layout to a frame/component when the captured source uses flexbox.
+// Never changes x/y positions and never adds elements — only layout-mode properties.
+function applyAutoLayout(node, spec) {
+  const style = spec.style || {};
+  const isFlex = style.display === "flex" || style["flex-direction"] != null;
+  if (!isFlex) return false;
+  const dir = String(style["flex-direction"] || "row").trim().toLowerCase();
+  const vertical = dir === "column" || dir === "column-reverse";
+  node.layoutMode = vertical ? "VERTICAL" : "HORIZONTAL";
+  node.primaryAxisSizingMode = "FIXED";
+  node.counterAxisSizingMode = "AUTO";
+  let pt = px(style["padding-top"]);
+  let pr = px(style["padding-right"]);
+  let pb = px(style["padding-bottom"]);
+  let pl = px(style["padding-left"]);
+  if (pt === 0 && pr === 0 && pb === 0 && pl === 0 && style.padding) {
+    pt = pr = pb = pl = px(style.padding);
+  }
+  node.paddingTop = pt;
+  node.paddingRight = pr;
+  node.paddingBottom = pb;
+  node.paddingLeft = pl;
+  const gap = vertical ? px(style["row-gap"]) : px(style["column-gap"]);
+  if (Number.isFinite(gap) && gap > 0) node.itemSpacing = gap;
+  const jc = figmaAlign(style["justify-content"]);
+  const ai = figmaAlign(style["align-items"]);
+  if (jc) node.primaryAxisAlignItems = jc;
+  if (ai) node.counterAxisAlignItems = ai;
+  return true;
+}
+
 async function buildLayout(payload) {
   const startedAt = Date.now();
   const page = figma.createPage();
@@ -299,6 +349,7 @@ async function buildLayout(payload) {
   const components = new Map();
   let nodes = 1;
   let instances = 0;
+  let autoLayoutCount = 0;
   let collection = null;
   try {
     collection = figma.variables.createVariableCollection(page.name);
@@ -385,6 +436,7 @@ async function buildLayout(payload) {
   }
 
   async function build(spec, parent) {
+    let appliedAutoLayout = false;
     let node;
     try {
       if (spec.type === "TEXT") {
@@ -430,7 +482,11 @@ async function buildLayout(payload) {
           node.strokeWeight = border;
         }
         node.name = layerName;
+        if (node.type === "FRAME" || node.type === "COMPONENT") {
+          appliedAutoLayout = applyAutoLayout(node, spec);
+        }
       }
+      if (appliedAutoLayout) autoLayoutCount += 1;
       parent.appendChild(node);
       node.x = spec.x;
       node.y = spec.y;
@@ -466,13 +522,21 @@ async function buildLayout(payload) {
     page.appendChild(frame);
     frame.x = x;
     x += spec.width + 120;
+    let frameAutoLayoutApplied = false;
+    const before = autoLayoutCount;
     if (spec.root) await build(spec.root, frame);
+    frameAutoLayoutApplied = autoLayoutCount > before;
     framesReport.push({
       name: frame.name, width: spec.width, height: spec.height, node_id: frame.id || null,
-      sections_created: spec.root ? spec.root.children.length : 0, auto_layout_applied: false,
+      sections_created: spec.root ? spec.root.children.length : 0,
+      auto_layout_applied: frameAutoLayoutApplied,
     });
   }
-  warnings.push("Layers use exact captured positions; Auto Layout is not applied.");
+  if (autoLayoutCount > 0) {
+    warnings.push("Auto Layout applied to captured flex frames without moving elements.");
+  } else {
+    warnings.push("No Auto Layout applied; layers use exact captured positions.");
+  }
   figma.viewport.scrollAndZoomIntoView(page.children);
   return {
     status: failed.length ? "partial" : "completed",
@@ -485,7 +549,7 @@ async function buildLayout(payload) {
     components_created: components.size,
     instances_created: instances,
     nodes_created: nodes,
-    auto_layout_status: "unavailable",
+    auto_layout_status: autoLayoutCount > 0 ? "applied" : "unavailable",
     duration_ms: Date.now() - startedAt,
     failed_operations: failed.slice(0, 20),
     skipped_operations: [],
