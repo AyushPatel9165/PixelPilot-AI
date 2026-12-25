@@ -99,3 +99,13 @@ def test_archive_json_covers_all_stages(client: TestClient):
     assert len(document["generation_runs"]) >= 1
     assert document["generation_runs"][0]["status"] == "completed"
     assert document["generation_runs"][0]["file_count"] > 10
+    # The archive embeds the design-validation checklist: every check with
+    # its status and reason, so the export is self-verifying.
+    validation = document["design_validation"]
+    assert validation["project_id"] == project_id
+    assert validation["status"] in ("passed", "completed_with_warnings", "failed")
+    assert validation["summary"]["total"] == len(validation["checks"]) > 0
+    for check in validation["checks"]:
+        assert check["id"] and check["label"]
+        assert check["status"] in ("passed", "warning", "failed", "skipped", "unverified")
+        assert check["detail"]

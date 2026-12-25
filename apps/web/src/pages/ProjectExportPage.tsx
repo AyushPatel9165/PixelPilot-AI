@@ -10,7 +10,9 @@ import {
 } from 'lucide-react'
 import { Link, useOutletContext } from 'react-router-dom'
 import { getLatestGeneration } from '../api/generations'
+import { getDesignValidation, type DesignValidation } from '../api/agents'
 import { toApiError } from '../api/client'
+import { ValidationTable } from '../components/validation/ValidationTable'
 import type { ProjectWorkspace } from '../types/project'
 
 const GITHUB_STEPS = [
@@ -28,6 +30,8 @@ export function ProjectExportPage() {
   const [hasGeneration, setHasGeneration] = useState<boolean | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [checking, setChecking] = useState(true)
+  const [validation, setValidation] = useState<DesignValidation | null>(null)
+  const [validationError, setValidationError] = useState<string | null>(null)
 
   const check = useCallback(async () => {
     try {
@@ -38,6 +42,13 @@ export function ProjectExportPage() {
       setError(toApiError(caught).message)
     } finally {
       setChecking(false)
+    }
+    try {
+      const report = await getDesignValidation(project.id)
+      setValidation(report)
+      setValidationError(null)
+    } catch (caught) {
+      setValidationError(toApiError(caught).message)
     }
   }, [project.id])
 
@@ -70,6 +81,19 @@ export function ProjectExportPage() {
           {error}
         </div>
       )}
+
+      {validation ? (
+        <div className="space-y-2">
+          <h2 className="text-sm font-semibold text-foreground">
+            Design validation — every check, with its reason
+          </h2>
+          <ValidationTable report={validation} />
+        </div>
+      ) : validationError ? (
+        <p className="rounded-control border border-border bg-surface px-4 py-3 text-sm text-muted shadow-card">
+          Design-validation report unavailable: {validationError}
+        </p>
+      ) : null}
 
       {checking ? (
         <p
@@ -140,7 +164,8 @@ export function ProjectExportPage() {
                   Project archive (JSON)
                 </h2>
                 <p className="text-xs text-muted">
-                  Full delivery trail: analyses, manifests, runs, QA reports
+                  Full delivery trail: analyses, manifests, runs, QA reports,
+                  design-validation checklist
                 </p>
               </div>
             </div>
@@ -157,6 +182,7 @@ export function ProjectExportPage() {
               <li>• Analysis results with observations</li>
               <li>• Every design-manifest version with content hashes</li>
               <li>• Generation runs (file lists) and QA check reports</li>
+              <li>• Design-validation checklist — every check with status and reason</li>
             </ul>
           </section>
 

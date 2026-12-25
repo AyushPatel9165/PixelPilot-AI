@@ -37,7 +37,7 @@ secrets, `apps/api/data/`, `PixelPilot-AI/` or patch files; do not push.
       for blocks that really repeat, colour variables, text styles, images,
       Auto Layout where the source uses flexbox without moving elements.
 - [x] 5. Figma tests — test `buildLayout` with a mock `figma` object.
-- [ ] 6. Validation — web UI and exported report show every
+- [x] 6. Validation — web UI and exported report show every
       design-validation check with status and reason.
 - [ ] 7. Screenshot reference — use a vision model only if already
       configured; otherwise show "not supported yet".
@@ -113,3 +113,12 @@ secrets, `apps/api/data/`, `PixelPilot-AI/` or patch files; do not push.
   (missing declarations, repeat-detection block, report counter, paint
   variable naming) — all restored, verified present in the amended
   Item 4 commit, and now locked in by the tests. Plugin suite: 9/9.
+- Item 6 (done): extracted the Agent page's validation table into
+  `components/validation/ValidationTable.tsx` (every check with icon,
+  label, reason and status badge) and now also render it on the Export
+  page with honest loading/unavailable states. `archive.json` embeds
+  the full `design_validation` report (agent.zip already carried
+  `reports/validation.json` + `VALIDATION.md`). Verified live: archive
+  for the GitHub project contains all checks, each with a reason.
+  Tests: backend export assertion extended; new `ValidationTable` and
+  `ProjectExportPage` web tests (web 34 passed, backend 282 passed).
