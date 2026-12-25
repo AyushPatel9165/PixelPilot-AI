@@ -394,6 +394,17 @@ async function buildLayout(payload) {
         node.resize(Math.max(spec.w, 1), Math.max(spec.h, 1));
       } else {
         const tagLower = (spec.tag || "").toLowerCase();
+        const blockKey = (spec.name || tagLower || "").toLowerCase();
+        const isRepeated = blockKey !== "" && repeatedBlocks.has(blockKey);
+        if (isRepeated && components.has(blockKey)) {
+          node = components.get(blockKey).createInstance();
+          parent.appendChild(node);
+          node.x = spec.x;
+          node.y = spec.y;
+          instances += 1;
+          nodes += 1;
+          return node;
+        }
         let layerName = spec.name;
         if (tagLower === "header") layerName = "Header";
         else if (tagLower === "nav") layerName = "Nav";
@@ -406,7 +417,8 @@ async function buildLayout(payload) {
         } else if (spec.name) {
           layerName = spec.name;
         }
-        node = tagLower === "button" ? figma.createComponent() : figma.createFrame();
+        node = (tagLower === "button" || isRepeated) ? figma.createComponent() : figma.createFrame();
+        if (isRepeated) components.set(blockKey, node);
         node.resize(Math.max(spec.w, 1), Math.max(spec.h, 1));
         node.clipsContent = false;
         node.fills = spec.image ? imagePaint(spec.image.data) : paint(spec.fill);
@@ -431,6 +443,19 @@ async function buildLayout(payload) {
     return node;
   }
 
+  // Detect block names that repeat across the captured page so they become components.
+  const repeatedBlocks = new Set();
+  const seenBlocks = new Set();
+  function collectBlockNames(spec) {
+    if (!spec || typeof spec !== "object") return;
+    if (spec.name) {
+      const key = String(spec.name).toLowerCase();
+      if (seenBlocks.has(key)) repeatedBlocks.add(key);
+      else seenBlocks.add(key);
+    }
+    if (Array.isArray(spec.children)) spec.children.forEach(collectBlockNames);
+  }
+  for (const f of payload.layout.frames || []) collectBlockNames(f.root);
   const framesReport = [];
   let x = 0;
   for (const spec of payload.layout.frames) {
@@ -640,7 +665,7 @@ async function buildDesign(payload, expectedProjectId) {
         }
 
         const sectionButtons = buttonLabels.slice(0, 3);
-        if (sectionButtons.length > 0) {
+        if (sectionButtons.length > 0 && frameSections === 0) {
           const row = figma.createFrame();
           row.name = "Actions";
           row.layoutMode = "HORIZONTAL";
