@@ -529,15 +529,18 @@ export function AgentPage() {
                 />
                 Agent working on “{run.name}”
               </p>
-              <a
-                href={canonicalUrl ?? run.website_url}
-                target="_blank"
-                rel="noreferrer"
-                className="mt-0.5 inline-flex items-center gap-1 text-xs text-muted hover:text-foreground"
-              >
-                {canonicalUrl ?? run.website_url}
-                <ExternalLink aria-hidden="true" size={11} />
-              </a>
+              <p className="mt-0.5 text-xs text-muted">
+                Resolved website:{' '}
+                <a
+                  href={canonicalUrl ?? run.website_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 hover:text-foreground"
+                >
+                  {canonicalUrl ?? run.website_url}
+                  <ExternalLink aria-hidden="true" size={11} />
+                </a>
+              </p>
               <p className="mt-1 text-xs text-muted">
                 Source type: {formatSourceType(sourceType)}
                 {sourceIdentity ? ` · ${sourceIdentity}` : ''}
