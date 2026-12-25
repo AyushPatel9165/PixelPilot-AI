@@ -42,7 +42,7 @@ secrets, `apps/api/data/`, `PixelPilot-AI/` or patch files; do not push.
 - [x] 7. Screenshot reference — use a vision model only if already
       configured; otherwise show "not supported yet". (None configured —
       honest notice implemented.)
-- [ ] 8. README — run steps and limitations.
+- [x] 8. README — run steps and limitations.
 
 ## Log
 
@@ -136,3 +136,11 @@ secrets, `apps/api/data/`, `PixelPilot-AI/` or patch files; do not push.
   `CreateProjectPage` web test (notice shown, no `/pipeline` call;
   URL path still auto-starts live), backend message assertions.
   Web 36 passed; backend analyses+pipeline 18 passed.
+- Item 8 (done): README refreshed — correct test counts/commands
+  (backend 282, web 36, plugin 9), `/agents/run` stage row, venv-based
+  quick start + VS Code tasks, and a new **Limitations** section
+  (desktop-plugin requirement, no screenshot/vision analysis, captured
+  React caveats incl. web fonts, Chromium/internet needs, delivery
+  thresholds, `SSL_CERT_FILE` note). Full gate before commit: backend
+  282 passed, web typecheck/lint/test/build clean (36 passed), plugin
+  9/9, `node --check` OK.
