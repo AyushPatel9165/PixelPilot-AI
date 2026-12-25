@@ -8,6 +8,7 @@ from app.api.routes import (
     export,
     figma,
     generations,
+    health,
     pipeline,
     preview,
     projects,
@@ -16,6 +17,10 @@ from app.api.routes import (
 )
 
 api_router = APIRouter()
+# Also mount health under /api/v1 so browser clients behind the /api proxy
+# (Vite dev proxy, nginx in Docker) can probe it — the bare /health route
+# registered in main.py stays for container healthchecks.
+api_router.include_router(health.router, tags=["health"])
 api_router.include_router(stats.router, tags=["stats"])
 api_router.include_router(pipeline.router, prefix="/projects", tags=["pipeline"])
 api_router.include_router(projects.router, prefix="/projects", tags=["projects"])

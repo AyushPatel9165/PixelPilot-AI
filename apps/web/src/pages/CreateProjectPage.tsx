@@ -104,15 +104,18 @@ export function CreateProjectPage() {
           // Best effort — the project itself was created successfully.
         }
       }
-      // Reference design: the create screen launches a new generation —
-      // start the one-click pipeline and land on the overview to watch it.
-      try {
-        await startPipeline(project.id, {
-          mode: request.website_url ? 'restricted_live' : 'fixture',
-        })
-      } catch {
-        // Pipeline start is best-effort here; the overview still offers
-        // the "Run full pipeline" button when a start fails.
+      // With a website URL, launch the one-click pipeline and land on the
+      // overview to watch it. Screenshot-only projects deliberately do NOT
+      // auto-start: screenshot analysis is not supported yet (no vision
+      // model configured), and silently running the demo fixture would
+      // present invented content as if derived from the screenshots.
+      if (request.website_url) {
+        try {
+          await startPipeline(project.id, { mode: 'restricted_live' })
+        } catch {
+          // Pipeline start is best-effort here; the overview still offers
+          // the "Run full pipeline" button when a start fails.
+        }
       }
       navigate(`/projects/${encodeURIComponent(project.id)}`, {
         state: { type: 'project-created', projectName: project.name },
@@ -189,7 +192,9 @@ export function CreateProjectPage() {
                 <span className="text-primary">02 /</span> Reference screenshots
               </h2>
               <p className="mt-1 text-xs leading-5 text-muted">
-                Upload visual references if you do not have a website URL, or add them alongside a URL.
+                Upload visual references alongside a website URL. Automatic
+                analysis of screenshot content is not supported yet — no
+                vision model is configured.
               </p>
             </div>
             <ScreenshotUpload
@@ -202,6 +207,17 @@ export function CreateProjectPage() {
                 setErrors((current) => ({ ...current, screenshots: undefined, source: undefined }))
               }}
             />
+            {screenshots.length > 0 && !values.websiteUrl.trim() && (
+              <p
+                role="note"
+                className="mt-3 rounded-control border border-amber-300 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+              >
+                Screenshot-reference analysis is not supported yet — no vision
+                model is configured, so these screenshots are stored as visual
+                reference only and will not be analysed. Add a website URL to
+                run analysis.
+              </p>
+            )}
           </section>
 
           <section

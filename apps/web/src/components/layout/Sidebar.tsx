@@ -72,9 +72,8 @@ export function Sidebar({ mobile = false, onNavigate }: SidebarProps) {
   useEffect(() => {
     const controller = new AbortController()
     const check = () => {
-      // Probe a lightweight API path that exists behind the /api proxy —
-      // the bare /health route is not forwarded by the dev server.
-      void apiRequest<{ items: unknown[] }>('/api/v1/projects?page=1&page_size=1', {
+      // Probe the API health endpoint that lives behind the /api proxy.
+      void apiRequest<{ status: string }>('/api/v1/health', {
         signal: controller.signal,
       })
         .then(() => setAgentOnline(true))

@@ -95,10 +95,14 @@ def submit_analysis(
 ) -> AnalysisResponse:
     project = _load_project(session, project_id)
     if payload.mode == "restricted_live" and not project.source_url:
-        raise HTTPException(
-            status_code=422,
-            detail="The project has no website URL to analyze.",
-        )
+        detail = "The project has no website URL to analyze."
+        if project.screenshot_metadata:
+            detail += (
+                " Screenshot-reference analysis is not supported yet "
+                "(no vision model is configured) — provide a website URL, "
+                "or run a fixture-mode analysis."
+            )
+        raise HTTPException(status_code=422, detail=detail)
     try:
         analysis = runner.submit(
             project_id,

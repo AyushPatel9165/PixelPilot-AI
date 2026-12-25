@@ -72,13 +72,16 @@ def start_pipeline(
             ) from exc
     else:
         if not project.source_url:
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    "Live-URL mode needs a project website URL — set it "
-                    "first, or run in fixture mode."
-                ),
+            detail = (
+                "Live-URL mode needs a project website URL — set it "
+                "first, or run in fixture mode."
             )
+            if project.screenshot_metadata:
+                detail += (
+                    " Screenshot-reference analysis is not supported yet "
+                    "(no vision model is configured)."
+                )
+            raise HTTPException(status_code=409, detail=detail)
         fixture_id = None
 
     run = _pipeline_runner(request).submit(

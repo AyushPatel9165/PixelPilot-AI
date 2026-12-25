@@ -29,6 +29,7 @@ from app.models.project import Project
 from app.models.qa import QARun
 from app.schemas.common import ErrorResponse
 from app.services.code_generator import GENERATED_ROOT
+from app.services.design_validation import build_design_validation
 
 router = APIRouter()
 
@@ -119,8 +120,9 @@ def export_source(
     summary="Download the full project archive (JSON)",
     description=(
         "One JSON document with the project record, all analyses, design "
-        "manifest versions, code-generation runs and QA reports — the "
-        "complete delivery trail."
+        "manifest versions, code-generation runs, QA reports and the "
+        "design-validation checklist (every check with status and reason) — "
+        "the complete delivery trail."
     ),
 )
 def export_archive(
@@ -228,6 +230,9 @@ def export_archive(
             }
             for row in qa_runs
         ],
+        # The full delivery checklist: every design-validation check with its
+        # status and reason, so the exported archive is self-verifying.
+        "design_validation": build_design_validation(session, project_id),
     }
     payload = json.dumps(document, indent=2, ensure_ascii=False).encode("utf-8")
     filename = f"{project_id}-archive.json"

@@ -16,7 +16,7 @@ Local-first, zero-cost storage: FastAPI + SQLite backend, React/Vite/TypeScript/
 | 7 | Validation & QA (13 checks, bounded auto-fix) | `/projects/:id/qa` |
 | 8 | Live Preview (1440/768/390 viewports) | `/projects/:id/preview` |
 | 9 | Agent Activity (real aggregated timeline) | `/projects/:id/activity` |
-| 10 | Export & Delivery (source ZIP + JSON archive) | `/projects/:id/export` |
+| 10 | Export & Delivery (source ZIP, JSON archive, agent bundle) | `/projects/:id/export` |
 
 ## Architecture
 
@@ -95,6 +95,7 @@ flowchart LR
 | — | Agent Activity | `GET /activity` | `activity_service` | newest-first event feed | derived |
 | — | Dashboard metrics | `GET /stats/dashboard` | `stats_service` | counters + 30-day buckets + event feed | derived |
 | — | **One-click pipeline** | `POST /projects/{id}/pipeline` | `pipeline_runner` | analysis → manifest → code → QA as one run | background thread, per-stage status |
+| — | **One-input agent** | `POST /agents/run` | `agents` route + `source_classifier` | name or URL → project + full pipeline; resolved URL, source type and identity returned | synchronous resolve, background pipeline |
 | — | Figma plugin payload | `GET /projects/{id}/figma/payload` | `figma_payload_service` | tokens/frames/sections JSON for the dev plugin | derived |
 
 ### Design principles
@@ -115,6 +116,7 @@ flowchart LR
 ```bash
 # API — http://localhost:8000  (docs at /docs)
 cd apps/api
+python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 python -m playwright install chromium   # real browser QA checks
 uvicorn --factory app.main:create_app --host 0.0.0.0 --port 8000
@@ -124,6 +126,13 @@ cd apps/web
 npm ci
 npm run dev
 ```
+
+VS Code users can instead run the **Setup API**, **Setup Web**, **API
+server (uvicorn)** and **Web dev server (vite)** tasks from
+[`.vscode/tasks.json`](.vscode/tasks.json). Then give the agent a website
+name or URL on the Agent screen (`/agent`) — it resolves the reference,
+runs analysis → design system → Figma payload → code → QA, and shows the
+full design-validation checklist with a reason for every check.
 
 ## Quick start (Docker)
 
@@ -149,7 +158,7 @@ development plugin in [`figma-plugin/`](figma-plugin/):
 Full walkthrough: [`figma-plugin/README.md`](figma-plugin/README.md).
 The plugin only reaches `http://localhost:8000` and carries no token.
 - **Auto bridge:** tick *Auto-render new projects* in the plugin — it polls
-  `GET /api/v1/figma/bridge/feed` every5s and renders new payloads with zero
+  `GET /api/v1/figma/bridge/feed` every 5s and renders new payloads with zero
   clicks (last key stored in file plugin data; manual imports count too).
 
 To enable live Figma verification, create `apps/api/.env` (or a `.env` next
@@ -162,8 +171,9 @@ FIGMA_API_TOKEN=figd_...
 ## Tests & CI
 
 ```bash
-cd apps/api && python -m pytest tests -q   # 185 tests
-cd apps/web && npm run typecheck && npm run lint && npm run build
+cd apps/api && python -m pytest tests -q   # 282 backend tests
+cd apps/web && npm run typecheck && npm run lint && npm test && npm run build   # 36 web tests
+node --test figma-plugin/code.test.mjs   # 9 plugin tests (mock figma object)
 ```
 
 GitHub Actions (`.github/workflows/ci.yml`) runs backend tests, frontend
@@ -176,8 +186,40 @@ apps/api/     FastAPI backend (routes, services, models, tests)
 apps/web/     React + Vite frontend
 figma-plugin/ Figma dev plugin (manifest + code.js + import guide)
 docs/         Requirements traceability & design audit
-design-reference/  Exported Figma design references (40 screens)
+design-reference/  Exported Figma design references
 ```
+
+## Limitations
+
+- **Figma generation needs the desktop plugin.** Figma's REST API is
+  read-only: `FIGMA_API_TOKEN` only powers connection/file verification.
+  Creating frames requires Figma Desktop with the bundled dev plugin
+  (`figma-plugin/`), and the plugin/API only talk over
+  `http://localhost` / `http://127.0.0.1` (enforced in `manifest.json`).
+- **Screenshot-reference analysis is not supported yet.** No vision model
+  is configured; uploaded screenshots are stored as visual reference
+  only and are never analysed. Screenshot-only projects do not
+  auto-start the demo fixture — add a website URL (or explicitly choose
+  fixture mode) to run the pipeline.
+- **Captured-layout React is a faithful projection, not a copy-paste.**
+  When a real layout is captured, generated pages reuse the captured
+  DOM/styles at 1440/768/390 (including `::before`/`::after`), but web
+  fonts are not embedded (fallback font metrics can shift text wrapping)
+  and video, canvas and animations are not reproduced. Without a
+  captured layout the generator falls back to the manifest template,
+  disclosed in the generated README and the validation report.
+- **Browser-dependent stages need Chromium + internet.**
+  `python -m playwright install chromium` enables real browser capture,
+  visual-match scoring and the 4 browser QA checks. Without it those
+  checks report `skipped`/`unavailable` with reasons — never passing —
+  and delivery validation fails the visual-match check honestly.
+- **Delivery bar:** visual match passes at ≥85% similarity with ≥95%
+  text coverage (60–84% = warning, below = failed). A failed or warning
+  delivery is reported as-is; thresholds are never lowered to pass.
+- **TLS:** outbound HTTPS verification uses the standard CA bundle
+  honoured via `SSL_CERT_FILE`. Behind a TLS-inspecting proxy, point
+  `SSL_CERT_FILE` at your proxy CA bundle or live fetches will fail
+  certificate verification (reported, not silently skipped).
 
 ## Security & autonomy boundaries
 
