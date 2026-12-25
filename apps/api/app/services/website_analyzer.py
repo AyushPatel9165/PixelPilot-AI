@@ -1914,6 +1914,27 @@ def build_analysis_payload(
     parser.close()
     parser.finalize()
 
+    # JavaScript-rendered pages (React/Vue shells) contain no content in the
+    # static HTML: the real DOM only exists after the browser runs the app's
+    # JavaScript. When the browser pass verified the page and captured the
+    # rendered DOM, adopt its sections/navigation/controls where the static
+    # parse found none — same parser, same schema, disclosed below.
+    rendered_dom_adopted: list[str] = []
+    if browser_result and browser_result.get("status") == "verified":
+        _rendered_html = str(browser_result.get("rendered_html") or "")
+        _needs_rendered = not (
+            parser.sections and parser.navigation and parser.buttons
+        )
+        if _rendered_html and _needs_rendered:
+            _rendered_parser = WebsiteParser(base_url=final_url)
+            _rendered_parser.feed(_rendered_html)
+            _rendered_parser.close()
+            _rendered_parser.finalize()
+            for _attr in ("sections", "navigation", "buttons", "components", "forms"):
+                if not getattr(parser, _attr) and getattr(_rendered_parser, _attr):
+                    setattr(parser, _attr, getattr(_rendered_parser, _attr))
+                    rendered_dom_adopted.append(_attr)
+
     inspected = inspected_at or datetime.now(timezone.utc).isoformat()
     css = _extract_css_blocks(html) + " " + _extract_inline_styles(html)
     if external_css:
@@ -2094,6 +2115,18 @@ def build_analysis_payload(
     )
 
     warnings: list[dict[str, Any]] = list(parser.parser_warnings)
+    if rendered_dom_adopted:
+        warnings.append(
+            {
+                "code": "rendered_dom_used",
+                "message": (
+                    "Static HTML contained no "
+                    + ", ".join(rendered_dom_adopted)
+                    + "; used the browser-rendered DOM (post-JavaScript)."
+                ),
+                "provenance": "observed",
+            }
+        )
     if external_css_error:
         warnings.append(
             {
@@ -2629,6 +2662,7 @@ def run_browser_analysis(
         return {
             "status": "skipped",
             "skip_reason": reason or "Playwright/Chromium unavailable.",
+            "rendered_html": "",
             "responsive": [],
             "layout": [],
             "console_errors": [],
@@ -2640,6 +2674,7 @@ def run_browser_analysis(
         return {
             "status": "skipped",
             "skip_reason": "URL blocked by SSRF policy before browser launch.",
+            "rendered_html": "",
             "responsive": [],
             "layout": [],
             "console_errors": [],
@@ -2664,6 +2699,7 @@ def run_browser_analysis(
     layout_entries: list[dict[str, Any]] = []
     computed_colors: list[tuple[str, str]] = []
     computed_fonts: list[str] = []
+    rendered_html = ""
 
     try:
         with sync_playwright() as pw:
@@ -2703,6 +2739,10 @@ def run_browser_analysis(
                 )
 
                 page.goto(url, wait_until="domcontentloaded", timeout=BROWSER_TIMEOUT_MS)
+                try:
+                    page.wait_for_load_state("networkidle", timeout=8000)
+                except Exception:  # noqa: BLE001 - hydration may keep polling
+                    pass
                 page.wait_for_timeout(500)
 
                 # Extract computed colors, fonts, loaded font faces, and typography hierarchy on desktop viewport.
@@ -2800,6 +2840,10 @@ def run_browser_analysis(
                 computed_fonts = [str(f) for f in computed.get("fonts", [])]
                 loaded_font_faces = list(computed.get("loadedFaces", []))
                 computed_typography = dict(computed.get("computedTypography", {}))
+                try:
+                    rendered_html = page.content()[:MAX_RESPONSE_BYTES]
+                except Exception:  # noqa: BLE001 - rendered DOM is best-effort
+                    rendered_html = ""
 
                 for label, width, height in BROWSER_VIEWPORTS:
                     page.set_viewport_size({"width": width, "height": height})
@@ -2921,6 +2965,7 @@ def run_browser_analysis(
         return {
             "status": "skipped",
             "skip_reason": f"Browser analysis could not complete: {type(exc).__name__}: {exc}"[:400],
+            "rendered_html": "",
             "responsive": [],
             "layout": [],
             "console_errors": console_errors,
@@ -2934,6 +2979,7 @@ def run_browser_analysis(
     return {
         "status": "verified",
         "skip_reason": None,
+        "rendered_html": rendered_html,
         "responsive": responsive_entries,
         "layout": layout_entries,
         "console_errors": console_errors,

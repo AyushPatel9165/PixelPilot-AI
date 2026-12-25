@@ -559,3 +559,127 @@ def test_analyze_url_rejects_unsafe_redirect(monkeypatch):
     with pytest.raises(ValueError, match="Unsafe redirect target"):
         asyncio.run(website_analyzer.WebsiteAnalyzer.analyze_url("https://example.com"))
 
+
+
+# -- JavaScript-rendered pages (SPA shells) ---------------------------------
+#
+# React/Vue/Vite apps ship an empty HTML shell (`<div id="root"></div>` plus
+# script tags); the real content only exists after JavaScript runs. The
+# static parser therefore finds 0 sections. When the browser pass verified
+# the page it captures the rendered DOM, and the payload builder adopts
+# sections/navigation/controls from it where the static parse found none.
+
+_JS_SHELL_HTML = """<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Ayush Patil | Developer Portfolio</title>
+    <script type="module" crossorigin src="/assets/index-Dk4x9Q2w.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-Ab3Cd5Ef.css" />
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>
+"""
+
+_RENDERED_PORTFOLIO_HTML = """<!doctype html>
+<html lang="en">
+  <head><title>Ayush Patil | Developer Portfolio</title></head>
+  <body>
+    <header>
+      <nav>
+        <a href="/">Home</a>
+        <a href="#projects">Projects</a>
+        <a href="#contact">Contact</a>
+      </nav>
+    </header>
+    <main>
+      <section>
+        <h1>Ayush Patil</h1>
+        <p>Full Stack Developer building web applications.</p>
+      </section>
+      <section>
+        <h2>Projects</h2>
+        <p>Selected work and experiments.</p>
+      </section>
+      <button type="button">Hire Me</button>
+    </main>
+  </body>
+</html>
+"""
+
+
+def _payload_with_browser(
+    html: str,
+    rendered_html: str,
+    url: str = "https://ayush-dev-portfolio-psi.vercel.app",
+) -> dict:
+    payload = build_analysis_payload(
+        requested_url=url,
+        final_url=url,
+        status_code=200,
+        html=html,
+        inspected_at="2026-01-01T00:00:00+00:00",
+        browser_result={
+            "status": "verified",
+            "skip_reason": None,
+            "rendered_html": rendered_html,
+            "computed_colors": [],
+            "computed_fonts": [],
+            "loaded_font_faces": [],
+            "computed_typography": {},
+            "failed_requests": [],
+            "console_errors": [],
+            "responsive": [],
+            "layout": [],
+        },
+    )
+    payload["schema_version"] = 1
+    payload["mode"] = "restricted_live"
+    return payload
+
+
+def test_js_shell_without_rendered_dom_stays_honestly_empty():
+    result = AnalysisResult.model_validate(_payload(_JS_SHELL_HTML))
+    assert result.sections.value == []
+    assert result.navigation.value == []
+    assert "rendered_dom_used" not in {warning.code for warning in result.warnings}
+
+
+def test_js_shell_gets_sections_from_rendered_dom():
+    result = AnalysisResult.model_validate(
+        _payload_with_browser(_JS_SHELL_HTML, _RENDERED_PORTFOLIO_HTML)
+    )
+
+    headings = [section.heading.value for section in result.sections.value]
+    assert "Ayush Patil" in headings
+    assert "Projects" in headings
+
+    nav_labels = [item.label.value for item in result.navigation.value]
+    assert "Projects" in nav_labels
+
+    button_labels = [b.label.value for b in result.controls.buttons.value]
+    assert "Hire Me" in button_labels
+
+    assert "rendered_dom_used" in {warning.code for warning in result.warnings}
+    assert result.metrics.website_owned_sections >= 2
+
+
+def test_rendered_dom_does_not_override_static_sections():
+    static_html = """
+    <html><head><title>Static</title></head><body>
+      <nav><a href="/">Home</a></nav>
+      <main>
+        <section><h1>Static Heading</h1><p>Server-rendered copy.</p></section>
+        <button type="button">Static Action</button>
+      </main>
+    </body></html>
+    """
+    result = AnalysisResult.model_validate(
+        _payload_with_browser(static_html, _RENDERED_PORTFOLIO_HTML)
+    )
+
+    headings = [section.heading.value for section in result.sections.value]
+    assert headings == ["Static Heading"]
+    assert "rendered_dom_used" not in {warning.code for warning in result.warnings}

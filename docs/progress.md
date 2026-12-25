@@ -158,3 +158,23 @@ secrets, `apps/api/data/`, `PixelPilot-AI/` or patch files; do not push.
   One real gap found and fixed: the "Resolved website:" label existed
   only in the running header; added to both completion meta-lines
   (failed + done sections) — web tests still 36 passed.
+- Follow-up (portfolio SPA, project d7a4d569… on the user's machine):
+  JS-rendered pages (React/Vite shells) analysed to **0 sections**
+  because sections came only from the static pre-JS HTML parse, while
+  the browser pass merged colors/typography but never content. Fix:
+  the browser pass now waits for network-idle (best-effort) and
+  captures the rendered DOM (`page.content()`, capped at 2 MB);
+  `build_analysis_payload` re-parses it with the same `WebsiteParser`
+  and adopts sections/navigation/buttons/components/forms **only
+  where the static parse found none**, disclosed via a
+  `rendered_dom_used` warning (provenance: observed). Static pages are
+  untouched (GitHub regression: still 29 sections, no adoption).
+  Reproduction with an equivalent JS shell: pre-fix 0 sections and
+  failed validation (color_tokens, typography, frame_dimensions,
+  payload_tokens); post-fix sections/navigation/buttons present and
+  those checks pass. 3 new tests (shell stays honestly empty without
+  browser DOM; shell + rendered DOM yields sections; rendered DOM
+  never overrides non-empty static content). Backend 285 passed.
+  Live re-run of the Vercel URL from the sandbox still stops at the
+  egress proxy (TLS EOF on fetch) — on a machine with internet +
+  Chromium the rendered-DOM path now supplies the sections.
