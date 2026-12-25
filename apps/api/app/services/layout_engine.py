@@ -187,7 +187,7 @@ def capture(url: str, project_id: str, *, html: str | None = None) -> dict[str, 
             browser.close()
     if any(v["truncated"] for v in views.values()):
         warnings.append(f"Page exceeded {MAX_NODES} elements; the rest was not captured.")
-    warnings.append("Web fonts, pseudo-elements, video, canvas and animations are not reproduced.")
+    warnings.append("Web fonts, video, canvas and animations are not reproduced.")
     layout = {"url": url, "views": views, "assets": assets, "warnings": warnings}
     (out / "layout.json").write_text(json.dumps(layout), encoding="utf-8")
     return layout
@@ -226,11 +226,23 @@ def _css_value(prop: str, value: str, layout: dict[str, Any]) -> str:
     return value.replace("<", "").replace("{", "").replace("}", "")
 
 
-def _declarations(node: dict[str, Any], layout: dict[str, Any]) -> dict[str, str]:
+def _declarations(
+    node: dict[str, Any], layout: dict[str, Any], view_width: float = 1440
+) -> dict[str, str]:
     style = {k: _css_value(k, v, layout) for k, v in node["style"].items() if v != ""}
     width, height = node["box"][2], node["box"][3]
     if style.get("display") not in ("inline", "contents", "none"):
-        style["width"] = f"{width:.2f}px"
+        # Full-bleed containers (within 8% of the captured viewport width)
+        # become fluid so intermediate widths between the three captured
+        # breakpoints still render edge-to-edge instead of leaving a gap.
+        # Elements wider than the viewport keep their captured px width —
+        # that overflow is part of the source rendering.
+        fluid = (
+            node["tag"] not in ("img", "svg", "input", "textarea")
+            and 0 < width <= view_width
+            and width >= 0.92 * view_width
+        )
+        style["width"] = "100%" if fluid else f"{width:.2f}px"
         if node["tag"] in ("img", "svg", "input", "textarea"):
             style["height"] = f"{height:.2f}px"
         else:
@@ -250,11 +262,24 @@ def _declarations(node: dict[str, Any], layout: dict[str, Any]) -> dict[str, str
 def write_react(root: Path, layout: dict[str, Any]) -> list[str]:
     """Overwrite App.tsx/index.css in the generated project with the captured layout."""
     views = layout["views"]
-    styles = {
-        name: {n["id"]: _declarations(n, layout) for n in _walk(view["tree"])}
-        for name, view in views.items()
+    view_widths = {name: float(w) for name, w in VIEWPORTS}
+    styles: dict[str, dict[str, dict[str, str]]] = {}
+    for name, view in views.items():
+        per_node = {
+            n["id"]: _declarations(n, layout, float(view.get("width") or view_widths[name]))
+            for n in _walk(view["tree"])
+        }
+        # Pseudo-element rules ride along under "<id>::before" keys so the
+        # same responsive delta machinery applies to them.
+        for n in _walk(view["tree"]):
+            for pe, pstyle in (n.get("pseudo") or {}).items():
+                per_node[f"{n['id']}::{pe}"] = {
+                    k: _css_value(k, v, layout) for k, v in pstyle.items() if v != ""
+                }
+        styles[name] = per_node
+    seen = {n["id"] for n in _walk(views["desktop"]["tree"])} | {
+        key for key in styles["desktop"] if "::" in key
     }
-    seen = {n["id"] for n in _walk(views["desktop"]["tree"])}
 
     def jsx(node: dict[str, Any], depth: int) -> str:
         pad = "  " * depth
@@ -311,6 +336,12 @@ def write_react(root: Path, layout: dict[str, Any]) -> list[str]:
             delta.update({k: "revert" for k in previous if k not in style})
             if delta:
                 rules.append(f".pp-{node_id}{{" + ";".join(f"{k}:{v}" for k, v in delta.items()) + "}")
+        if base:
+            # A pseudo-element captured at a wider viewport but absent at
+            # this one must be switched off explicitly.
+            for node_id in base:
+                if node_id not in styles[name] and node_id in seen and "::" in node_id:
+                    rules.append(f".pp-{node_id}{{content:none}}")
         return "\n".join(rules)
 
     index = root / "src" / "index.css"

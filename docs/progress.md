@@ -66,3 +66,21 @@ secrets, `apps/api/data/`, `PixelPilot-AI/` or patch files; do not push.
   Agent page already displayed the resolved URL in every phase; added an
   explicit "Resolved website:" label (running header + both completion
   meta lines).
+- Item 3 (implemented; score re-measurement blocked on missing browser):
+  `write_react` already emitted per-viewport captured styles, but two
+  fidelity gaps hurt smaller widths most. (a) Pseudo-elements were
+  dropped entirely — capture now records computed `::before`/`::after`
+  styles (content-bearing only) and the generator emits them through the
+  same responsive delta machinery, including an explicit `content:none`
+  revert at widths where the pseudo-element disappears. (b) Full-bleed
+  containers froze their captured px width, leaving gaps at any width
+  between breakpoints — widths within 8% of the captured viewport now
+  emit `width:100%`, while genuinely overflowing elements keep px.
+  Added `tests/test_layout_engine.py` (first coverage for this module):
+  responsive blocks, fluid vs fixed widths, pseudo rules + mobile
+  delta, mobile display toggle, asset copying, Figma conversion.
+  Verified end-to-end: injected a synthetic capture into a real project,
+  regenerated via the API and `npm run build` succeeded. No browser
+  exists in this sandbox, so the 82.9/82.7/75.7 scores cannot be
+  re-measured here — re-run QA on the user's machine (with Chromium) to
+  confirm movement toward 85+. Backend suite: 281 passed.
