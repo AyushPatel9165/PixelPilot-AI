@@ -393,8 +393,20 @@ async function buildLayout(payload) {
         node = figma.createNodeFromSvg(spec.svg || spec.image.data);
         node.resize(Math.max(spec.w, 1), Math.max(spec.h, 1));
       } else {
-        const isButton = spec.tag === "button";
-        node = isButton ? figma.createComponent() : figma.createFrame();
+        const tagLower = (spec.tag || "").toLowerCase();
+        let layerName = spec.name;
+        if (tagLower === "header") layerName = "Header";
+        else if (tagLower === "nav") layerName = "Nav";
+        else if (tagLower === "footer") layerName = "Footer";
+        else if (tagLower === "button") layerName = "Button";
+        else if (tagLower === "section" || tagLower === "div") {
+          if (spec.name && spec.name.toLowerCase().includes("hero")) layerName = "Hero";
+          else if (spec.name && spec.name.toLowerCase().includes("card")) layerName = "Card";
+          else layerName = spec.name || "Section";
+        } else if (spec.name) {
+          layerName = spec.name;
+        }
+        node = tagLower === "button" ? figma.createComponent() : figma.createFrame();
         node.resize(Math.max(spec.w, 1), Math.max(spec.h, 1));
         node.clipsContent = false;
         node.fills = spec.image ? imagePaint(spec.image.data) : paint(spec.fill);
@@ -405,8 +417,7 @@ async function buildLayout(payload) {
           node.strokes = paint(spec.border);
           node.strokeWeight = border;
         }
-      }
-      node.name = spec.name;
+        node.name = layerName;
       parent.appendChild(node);
       node.x = spec.x;
       node.y = spec.y;

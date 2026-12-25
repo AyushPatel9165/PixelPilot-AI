@@ -356,9 +356,25 @@ def figma_layout(project_id: str) -> dict[str, Any] | None:
         x, y, w, h = node["box"]
         if style["display"] == "none" or style["visibility"] == "hidden" or style["opacity"] == "0":
             return None
-        label = node["attrs"].get("aria-label") or node["tag"]
+        tag = node["tag"]
+        tag_lower = tag.lower()
+        if tag_lower == "header":
+            layer_name = "Header"
+        elif tag_lower == "nav":
+            layer_name = "Nav"
+        elif tag_lower == "footer":
+            layer_name = "Footer"
+        elif tag_lower == "button":
+            layer_name = "Button"
+        elif tag_lower in ("article", "section") or "card" in node["attrs"].get("class", "").lower() or "hero" in node["attrs"].get("class", "").lower():
+            if "hero" in node["attrs"].get("class", "").lower() or "hero" in node.get("id", "").lower():
+                layer_name = "Hero"
+            else:
+                layer_name = "Card"
+        else:
+            layer_name = node["attrs"].get("aria-label") or tag.capitalize()
         item: dict[str, Any] = {
-            "type": "FRAME", "tag": node["tag"], "name": label[:60],
+            "type": "FRAME", "tag": node["tag"], "name": layer_name[:60],
             "x": x - origin[0], "y": y - origin[1], "w": w, "h": h,
             "fill": style["background-color"], "radius": style["border-radius"],
             "border": style["border-top"], "opacity": float(style["opacity"] or 1),
