@@ -418,6 +418,7 @@ async function buildLayout(payload) {
           node.strokeWeight = border;
         }
         node.name = layerName;
+      }
       parent.appendChild(node);
       node.x = spec.x;
       node.y = spec.y;
@@ -639,7 +640,7 @@ async function buildDesign(payload, expectedProjectId) {
         }
 
         const sectionButtons = buttonLabels.slice(0, 3);
-        if (sectionButtons.length > 0 && frameSections === 0) {
+        if (sectionButtons.length > 0) {
           const row = figma.createFrame();
           row.name = "Actions";
           row.layoutMode = "HORIZONTAL";
