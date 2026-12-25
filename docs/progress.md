@@ -1,0 +1,68 @@
+# PixelPilot — Master Task Progress
+
+Master prompt: `MASTER_PROMPT.md` (uploaded). Definition of done: *"I give a
+website name or reference. The agent generates a Figma design and its code,
+fully automated, with realistic numbers, all validations and checklists
+checked, in a well-formatted Figma."*
+
+Rules: commit after each item only when its tests pass; never invent content,
+never fake a pass, never lower thresholds or delete tests; never commit
+secrets, `apps/api/data/`, `PixelPilot-AI/` or patch files; do not push.
+
+## Environment notes (this sandbox)
+
+- Branch `arena/4179941d-pixelpilot-ai` from `main` @ `4ce213f`. No
+  merge/revert/rebase in progress at start (verified).
+- Outbound network from bash is restricted to github.com / npm / pypi.
+  Arbitrary sites (stripe.com, example.com) are unreachable from bash;
+  `github.com` IS reachable and is used as the live empirical target.
+- Playwright Chromium download (Azure CDN) is blocked and no system Chromium
+  exists in this sandbox, so browser-based capture/QA cannot run here.
+  Fetch-based analysis, manifest, code generation and all mocked tests can.
+  Browser-dependent behaviour is covered by the existing test suite (which
+  mocks Playwright) and must be re-verified on the user's machine.
+
+## Checklist
+
+- [ ] 1. Fix errors first — backend/web/plugin tests, typecheck, lint,
+      build, `node --check figma-plugin/code.js`; start API+web, run the
+      full agent once, fix every real error.
+- [ ] 2. Name and URL input — run the agent with a website name and with a
+      URL; show the resolved URL.
+- [ ] 3. Code — generated React matches the captured website at
+      1440/768/390; improve visual match, mobile first (last:
+      82.9 / 82.7 / 75.7), toward 85+.
+- [ ] 4. Figma (`buildLayout`) — clear layer names, components + instances
+      for blocks that really repeat, colour variables, text styles, images,
+      Auto Layout where the source uses flexbox without moving elements.
+- [ ] 5. Figma tests — test `buildLayout` with a mock `figma` object.
+- [ ] 6. Validation — web UI and exported report show every
+      design-validation check with status and reason.
+- [ ] 7. Screenshot reference — use a vision model only if already
+      configured; otherwise show "not supported yet".
+- [ ] 8. README — run steps and limitations.
+
+## Log
+
+- Setup: created `apps/api/.venv`, installed `requirements.txt`; ran
+  `npm ci` in `apps/web`. Playwright browser download blocked (see above).
+- Item 1 (done): backend 275 passed (incl. 1 new test), web 31 passed,
+  plugin 5 passed, `node --check` OK, typecheck/lint/build clean. Started
+  API+web, ran the full agent (name `github`): analysis → manifest v1 →
+  16 files → QA 9 passed / 4 skipped (browser unavailable). Delivery
+  validation failed 3 checks, all traced to sandbox limits, not code:
+  typography + payload tokens (proxy blocks
+  `github.githubassets.com`, so linked CSS is honestly "unavailable")
+  and visual match (no Chromium binary). No tracebacks in server logs.
+  One genuine fix: `/health` lived only at the root, unreachable behind
+  the `/api` proxy, so the sidebar probed the projects list instead.
+  Mounted health under `/api/v1` too (`app/api/router.py`), pointed the
+  sidebar probe at `/api/v1/health`, added
+  `test_health_is_also_available_under_api_v1`. Verified live directly
+  and through the Vite proxy.
+- Item 2 (done): name run `github` → resolved `https://github.com`;
+  URL run `https://github.com/` → canonical `https://github.com`
+  (trailing slash stripped). Both pipelines completed all 4 stages.
+  Agent page already displayed the resolved URL in every phase; added an
+  explicit "Resolved website:" label (running header + both completion
+  meta lines).

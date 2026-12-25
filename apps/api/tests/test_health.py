@@ -16,6 +16,17 @@ def test_health_reports_api_and_database_status(client: TestClient) -> None:
     }
 
 
+def test_health_is_also_available_under_api_v1(client: TestClient) -> None:
+    response = client.get("/api/v1/health")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ok",
+        "database": "connected",
+        "version": "0.1.0",
+    }
+
+
 def test_health_reports_database_failure(client: TestClient, database: Database, monkeypatch) -> None:
     monkeypatch.setattr(database, "check_connection", lambda: False)
 
