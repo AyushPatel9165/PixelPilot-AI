@@ -427,7 +427,8 @@ export function AgentPage() {
                     : 'The run stopped before delivery'}
                 </p>
                 <p className="mt-1 text-xs text-muted">
-                  {canonicalUrl ?? run.website_url} · {formatSourceType(sourceType)}
+                  Resolved website: {canonicalUrl ?? run.website_url} ·{' '}
+                  {formatSourceType(sourceType)}
                   {sourceIdentity ? ` (${sourceIdentity})` : ''} · mode{' '}
                   {run.mode.replace('_', ' ')}
                 </p>
@@ -512,7 +513,8 @@ export function AgentPage() {
                       : `Delivery FAILED for “${run.name}”`}
                 </p>
                 <p className="mt-1 text-xs text-muted">
-                  {canonicalUrl ?? run.website_url} · {formatSourceType(sourceType)}
+                  Resolved website: {canonicalUrl ?? run.website_url} ·{' '}
+                  {formatSourceType(sourceType)}
                   {sourceIdentity ? ` (${sourceIdentity})` : ''} · mode{' '}
                   {run.mode.replace('_', ' ')}
                 </p>

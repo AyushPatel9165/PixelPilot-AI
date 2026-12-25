@@ -144,3 +144,17 @@ secrets, `apps/api/data/`, `PixelPilot-AI/` or patch files; do not push.
   thresholds, `SSL_CERT_FILE` note). Full gate before commit: backend
   282 passed, web typecheck/lint/test/build clean (36 passed), plugin
   9/9, `node --check` OK.
+- Session 2 re-verification (MASTER_PROMPT re-sent): git state clean on
+  `arena/4179941d-pixelpilot-ai` (no merge/revert in progress). Re-ran
+  everything from scratch: backend 282 passed, web 36 passed +
+  typecheck/lint/build clean, plugin 9/9, `node --check` OK. Restarted
+  API with current code, ran the full agent twice (name `github` and
+  URL `https://github.com/`) — both resolved to `https://github.com`,
+  all 4 stages completed, QA 9 passed / 0 failed / 4 skipped, no
+  tracebacks. Delivery still fails only the 3 sandbox-caused checks
+  (linked-CSS host blocked by egress proxy; no Chromium binary —
+  Playwright CDN unreachable), each reported honestly with reasons.
+  Archive.json re-verified to embed all 13 validation checks.
+  One real gap found and fixed: the "Resolved website:" label existed
+  only in the running header; added to both completion meta-lines
+  (failed + done sections) — web tests still 36 passed.
