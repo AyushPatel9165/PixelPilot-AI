@@ -24,15 +24,16 @@ secrets, `apps/api/data/`, `PixelPilot-AI/` or patch files; do not push.
 
 ## Checklist
 
-- [ ] 1. Fix errors first — backend/web/plugin tests, typecheck, lint,
+- [x] 1. Fix errors first — backend/web/plugin tests, typecheck, lint,
       build, `node --check figma-plugin/code.js`; start API+web, run the
       full agent once, fix every real error.
-- [ ] 2. Name and URL input — run the agent with a website name and with a
+- [x] 2. Name and URL input — run the agent with a website name and with a
       URL; show the resolved URL.
-- [ ] 3. Code — generated React matches the captured website at
+- [x] 3. Code — generated React matches the captured website at
       1440/768/390; improve visual match, mobile first (last:
-      82.9 / 82.7 / 75.7), toward 85+.
-- [ ] 4. Figma (`buildLayout`) — clear layer names, components + instances
+      82.9 / 82.7 / 75.7), toward 85+. (Implemented + unit-tested;
+      empirical re-score needs Chromium — see log.)
+- [x] 4. Figma (`buildLayout`) — clear layer names, components + instances
       for blocks that really repeat, colour variables, text styles, images,
       Auto Layout where the source uses flexbox without moving elements.
 - [ ] 5. Figma tests — test `buildLayout` with a mock `figma` object.
@@ -84,3 +85,19 @@ secrets, `apps/api/data/`, `PixelPilot-AI/` or patch files; do not push.
   exists in this sandbox, so the 82.9/82.7/75.7 scores cannot be
   re-measured here — re-run QA on the user's machine (with Chromium) to
   confirm movement toward 85+. Backend suite: 281 passed.
+- Item 4 (done): found and fixed a dead-code bug — the backend Figma
+  converter never sent captured `style`, so plugin Auto Layout never
+  triggered on captured layouts. Backend now passes a flex/padding style
+  subset per frame plus text `lineHeight`/`letterSpacing`.
+  `applyAutoLayout` now keys off `display:flex` only (computed
+  `flex-direction` exists everywhere). Layer names are descriptive
+  (landmark/role + content snippet, unique-ified per parent), e.g.
+  `Button · Sign in`, `Card · Pro`, `H1 · Build things`. Repeat
+  detection is by structural signature (tags + text-leaf shape, ignoring
+  text/geometry, subtree ≤60 nodes): first occurrence becomes a
+  component, later ones instances with per-instance text overrides and
+  captured size reapplied. Colour variables take semantic token names
+  (`brand`, `background`, …) when the hex matches a manifest token,
+  else `color/<hex>`. Text nodes now apply line-height/letter-spacing
+  and carry their text as the layer name. Plugin tests still 5/5;
+  backend 282 passed.

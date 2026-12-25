@@ -258,6 +258,58 @@ def test_declarations_fluid_only_within_viewport():
     assert layout_engine._declarations(image, layout, 1440)["width"] == "1440.00px"
 
 
+def test_figma_layout_carries_flex_style_and_text_metrics(tmp_path, monkeypatch):
+    flex_style = {
+        "display": "flex",
+        "flex-direction": "column",
+        "row-gap": "12px",
+        "padding-top": "8px",
+        "line-height": "48px",
+        "letter-spacing": "0.5px",
+        "font-size": "40px",
+    }
+    tree = _node(
+        "n1", "body", [0, 0, 1440, 600],
+        children=[
+            _node(
+                "n2", "section", [0, 0, 1440, 300], style=flex_style,
+                children=[
+                    _node("n3", "h1", [0, 0, 600, 48], style=flex_style,
+                          children=[_text("Hello", [0, 0, 200, 48])]),
+                ],
+            )
+        ],
+    )
+    layout = {
+        "url": "https://example.com",
+        "views": {
+            "desktop": {
+                "tree": tree, "width": 1440, "height": 600,
+                "pageBackground": "rgb(255, 255, 255)", "text": "Hello",
+            }
+        },
+        "assets": {},
+        "warnings": [],
+    }
+    layout_root = tmp_path / "data"
+    project_dir = layout_root / "proj1"
+    project_dir.mkdir(parents=True)
+    (project_dir / "layout.json").write_text(json.dumps(layout), encoding="utf-8")
+    monkeypatch.setattr(layout_engine, "LAYOUT_ROOT", layout_root)
+
+    payload = layout_engine.figma_layout("proj1")
+    assert payload is not None
+    section = payload["frames"][0]["root"]["children"][0]
+    assert section["style"]["display"] == "flex"
+    assert section["style"]["flex-direction"] == "column"
+    assert section["style"]["row-gap"] == "12px"
+    assert section["style"]["padding-top"] == "8px"
+
+    text_child = section["children"][0]["children"][0]
+    assert text_child["lineHeight"] == 48.0
+    assert text_child["letterSpacing"] == 0.5
+
+
 def test_figma_layout_names_fills_and_text(tmp_path, monkeypatch):
     layout_root = tmp_path / "data"
     project_dir = layout_root / "proj1"

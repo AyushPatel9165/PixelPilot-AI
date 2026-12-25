@@ -306,7 +306,9 @@ function figmaAlign(cssValue) {
 // Never changes x/y positions and never adds elements — only layout-mode properties.
 function applyAutoLayout(node, spec) {
   const style = spec.style || {};
-  const isFlex = style.display === "flex" || style["flex-direction"] != null;
+  // Only real flex containers. Computed flex-direction exists on every
+  // element ("row" by default), so it must not trigger Auto Layout alone.
+  const isFlex = style.display === "flex";
   if (!isFlex) return false;
   const dir = String(style["flex-direction"] || "row").trim().toLowerCase();
   const vertical = dir === "column" || dir === "column-reverse";
@@ -346,10 +348,24 @@ async function buildLayout(payload) {
   const fontCache = new Map();
   const textStyles = new Map();
   const variables = new Map();
-  const components = new Map();
+  const componentsBySig = new Map();
+  const nameCounts = new Map();
+  let componentsCreated = 0;
   let nodes = 1;
   let instances = 0;
   let autoLayoutCount = 0;
+  // Semantic variable names from the manifest tokens (color/brand -> "brand").
+  const tokenNames = new Map();
+  for (const t of (payload.tokens && payload.tokens.colors) || []) {
+    const rgb = hexToRgb(t.value);
+    if (!rgb) continue;
+    const hex = [rgb.r, rgb.g, rgb.b]
+      .map((v) => Math.round(v * 255).toString(16).padStart(2, "0"))
+      .join("");
+    if (!tokenNames.has(hex)) {
+      tokenNames.set(hex, String(t.name || "").replace(/^color\//, "") || "color/" + hex);
+    }
+  }
   let collection = null;
   try {
     collection = figma.variables.createVariableCollection(page.name);
@@ -366,7 +382,7 @@ async function buildLayout(payload) {
         .map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
       try {
         if (!variables.has(hex)) {
-          const v = figma.variables.createVariable("color/" + hex, collection, "COLOR");
+          const v = figma.variables.createVariable(tokenNames.get(hex) || "color/" + hex, collection, "COLOR");
           v.setValueForMode(collection.modes[0].modeId, c.color);
           variables.set(hex, v);
         }
@@ -408,6 +424,13 @@ async function buildLayout(payload) {
     t.fontName = f;
     t.fontSize = size;
     t.characters = spec.text;
+    t.name = String(spec.text || "Text").replace(/\s+/g, " ").trim().slice(0, 40) || "Text";
+    try {
+      if (spec.lineHeight) t.lineHeight = { value: spec.lineHeight, unit: "PIXELS" };
+      if (spec.letterSpacing) t.letterSpacing = { value: spec.letterSpacing, unit: "PIXELS" };
+    } catch (e) {
+      warnings.push("Text metrics not applied: '" + String(spec.text || "").slice(0, 24) + "'");
+    }
     try {
       if (!textStyles.has(key)) {
         const s = figma.createTextStyle();
@@ -435,6 +458,99 @@ async function buildLayout(payload) {
     return [{ type: "IMAGE", scaleMode: "FILL", imageHash: figma.createImage(figma.base64Decode(data)).hash }];
   }
 
+  function specTexts(spec, out) {
+    for (const c of (spec && spec.children) || []) {
+      if (c.type === "TEXT") out.push(c.text);
+      else specTexts(c, out);
+    }
+    return out;
+  }
+
+  function textSnippet(spec) {
+    const t = String(specTexts(spec, [])[0] || "").replace(/\s+/g, " ").trim();
+    return t ? t.slice(0, 28) : "";
+  }
+
+  // Descriptive, human-scan-able layer names: landmark/role first, then a
+  // short content snippet so repeated generic containers stay tellable apart.
+  function layerNameFor(spec) {
+    const tag = String(spec.tag || "").toLowerCase();
+    const named = String(spec.name || "");
+    const lower = named.toLowerCase();
+    const snip = textSnippet(spec);
+    if (tag === "header") return "Header";
+    if (tag === "nav") return "Nav";
+    if (tag === "footer") return "Footer";
+    if (tag === "main") return "Main";
+    if (tag === "button") return snip ? "Button · " + snip : "Button";
+    if (/^h[1-6]$/.test(tag)) return tag.toUpperCase() + (snip ? " · " + snip : "");
+    if (lower.includes("hero")) return "Hero" + (snip ? " · " + snip : "");
+    if (lower.includes("card")) return "Card" + (snip ? " · " + snip : "");
+    if (spec.svg || spec.image) return "Image" + (snip ? " · " + snip : "");
+    if (named && !["div", "section", "span", "li", "ul", "ol"].includes(lower)) {
+      return named;
+    }
+    if (tag === "section") return "Section" + (snip ? " · " + snip : "");
+    if (named) return named + (snip ? " · " + snip : "");
+    return tag ? tag.charAt(0).toUpperCase() + tag.slice(1) : "Frame";
+  }
+
+  function uniqueLayerName(parent, base) {
+    let byName = nameCounts.get(parent);
+    if (!byName) {
+      byName = new Map();
+      nameCounts.set(parent, byName);
+    }
+    const n = (byName.get(base) || 0) + 1;
+    byName.set(base, n);
+    return n === 1 ? base : base + " " + n;
+  }
+
+  function applyTextOverrides(instance, spec) {
+    try {
+      const targets = [];
+      (function walk(n) {
+        for (const c of n.children || []) {
+          if (c.type === "TEXT") targets.push(c);
+          else walk(c);
+        }
+      })(instance);
+      const texts = specTexts(spec, []);
+      targets.forEach((t, i) => {
+        if (i < texts.length) t.characters = texts[i];
+      });
+    } catch (e) {
+      warnings.push(
+        "Text override failed on instance '" + (spec.name || spec.tag || "block") + "'"
+      );
+    }
+  }
+
+  const sigCache = new WeakMap();
+  const countCache = new WeakMap();
+  // Structural signature: tags + text-leaf shape, ignoring text content and
+  // geometry, so genuinely repeating blocks (cards, list rows, buttons with
+  // different labels) map to one component while lookalikes do not.
+  function signatureOf(spec) {
+    if (!spec || typeof spec !== "object") return "";
+    if (spec.type === "TEXT") return "text";
+    if (sigCache.has(spec)) return sigCache.get(spec);
+    const tag = String(spec.tag || "frame").toLowerCase();
+    const kids = (spec.children || []).slice(0, 16).map(signatureOf).join(";");
+    const sig = tag + "(" + kids + ")";
+    sigCache.set(spec, sig);
+    return sig;
+  }
+
+  function subtreeCount(spec) {
+    if (!spec || typeof spec !== "object") return 0;
+    if (countCache.has(spec)) return countCache.get(spec);
+    let n = 1;
+    for (const c of spec.children || []) n += subtreeCount(c);
+    countCache.set(spec, n);
+    return n;
+  }
+
   async function build(spec, parent) {
     let appliedAutoLayout = false;
     let node;
@@ -444,33 +560,28 @@ async function buildLayout(payload) {
       } else if (spec.svg || (spec.image && spec.image.kind === "svg")) {
         node = figma.createNodeFromSvg(spec.svg || spec.image.data);
         node.resize(Math.max(spec.w, 1), Math.max(spec.h, 1));
+        node.name = uniqueLayerName(parent, layerNameFor(spec));
       } else {
         const tagLower = (spec.tag || "").toLowerCase();
-        const blockKey = (spec.name || tagLower || "").toLowerCase();
-        const isRepeated = blockKey !== "" && repeatedBlocks.has(blockKey);
-        if (isRepeated && components.has(blockKey)) {
-          node = components.get(blockKey).createInstance();
+        const sig = signatureOf(spec);
+        const isRepeated = repeatedSignatures.has(sig);
+        if (isRepeated && componentsBySig.has(sig)) {
+          node = componentsBySig.get(sig).createInstance();
           parent.appendChild(node);
           node.x = spec.x;
           node.y = spec.y;
+          try {
+            node.resize(Math.max(spec.w, 1), Math.max(spec.h, 1));
+          } catch (e) { /* instance keeps component size */ }
+          node.name = uniqueLayerName(parent, layerNameFor(spec));
+          applyTextOverrides(node, spec);
           instances += 1;
           nodes += 1;
           return node;
         }
-        let layerName = spec.name;
-        if (tagLower === "header") layerName = "Header";
-        else if (tagLower === "nav") layerName = "Nav";
-        else if (tagLower === "footer") layerName = "Footer";
-        else if (tagLower === "button") layerName = "Button";
-        else if (tagLower === "section" || tagLower === "div") {
-          if (spec.name && spec.name.toLowerCase().includes("hero")) layerName = "Hero";
-          else if (spec.name && spec.name.toLowerCase().includes("card")) layerName = "Card";
-          else layerName = spec.name || "Section";
-        } else if (spec.name) {
-          layerName = spec.name;
-        }
         node = (tagLower === "button" || isRepeated) ? figma.createComponent() : figma.createFrame();
-        if (isRepeated) components.set(blockKey, node);
+        if (node.type === "COMPONENT") componentsCreated += 1;
+        if (isRepeated) componentsBySig.set(sig, node);
         node.resize(Math.max(spec.w, 1), Math.max(spec.h, 1));
         node.clipsContent = false;
         node.fills = spec.image ? imagePaint(spec.image.data) : paint(spec.fill);
@@ -481,7 +592,7 @@ async function buildLayout(payload) {
           node.strokes = paint(spec.border);
           node.strokeWeight = border;
         }
-        node.name = layerName;
+        node.name = uniqueLayerName(parent, layerNameFor(spec));
         if (node.type === "FRAME" || node.type === "COMPONENT") {
           appliedAutoLayout = applyAutoLayout(node, spec);
         }
@@ -492,26 +603,31 @@ async function buildLayout(payload) {
       node.y = spec.y;
       nodes += 1;
       for (const child of spec.children || []) await build(child, node);
-      if (node.type === "COMPONENT") components.set(node.id, node);
     } catch (e) {
       failed.push(spec.name + ": " + e.message);
     }
     return node;
   }
 
-  // Detect block names that repeat across the captured page so they become components.
-  const repeatedBlocks = new Set();
-  const seenBlocks = new Set();
-  function collectBlockNames(spec) {
-    if (!spec || typeof spec !== "object") return;
-    if (spec.name) {
-      const key = String(spec.name).toLowerCase();
-      if (seenBlocks.has(key)) repeatedBlocks.add(key);
-      else seenBlocks.add(key);
-    }
-    if (Array.isArray(spec.children)) spec.children.forEach(collectBlockNames);
+  // Detect structurally repeating blocks across the captured page so they
+  // become one reusable component plus instances (with per-instance text).
+  const repeatedSignatures = new Set();
+  {
+    const counts = new Map();
+    const visit = (spec) => {
+      if (!spec || typeof spec !== "object") return;
+      if (spec.type === "FRAME" && !spec.svg && !spec.image) {
+        const n = subtreeCount(spec);
+        if (n >= 2 && n <= 60) {
+          const sig = signatureOf(spec);
+          counts.set(sig, (counts.get(sig) || 0) + 1);
+        }
+      }
+      for (const c of spec.children || []) visit(c);
+    };
+    for (const f of payload.layout.frames || []) visit(f.root);
+    for (const [sig, c] of counts) if (c >= 2) repeatedSignatures.add(sig);
   }
-  for (const f of payload.layout.frames || []) collectBlockNames(f.root);
   const framesReport = [];
   let x = 0;
   for (const spec of payload.layout.frames) {
@@ -546,7 +662,7 @@ async function buildLayout(payload) {
     page_id: page.id || null,
     frames_created: framesReport,
     sections_created: framesReport.reduce((n, f) => n + f.sections_created, 0),
-    components_created: components.size,
+    components_created: componentsCreated,
     instances_created: instances,
     nodes_created: nodes,
     auto_layout_status: autoLayoutCount > 0 ? "applied" : "unavailable",
@@ -1030,5 +1146,6 @@ if (typeof module !== "undefined" && module.exports) {
     validatePayload,
     computeUniquePageName,
     buildDesign,
+    buildLayout,
   };
 }

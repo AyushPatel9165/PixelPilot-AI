@@ -371,6 +371,20 @@ def write_react(root: Path, layout: dict[str, Any]) -> list[str]:
 
 # ---------------------------------------------------------------- Figma payload
 
+_FIGMA_STYLE_KEYS = (
+    "display", "flex-direction", "flex-wrap", "justify-content", "align-items",
+    "align-content", "row-gap", "column-gap",
+    "padding-top", "padding-right", "padding-bottom", "padding-left",
+)
+
+
+def _px_or_none(value: Any) -> float | None:
+    try:
+        return float(str(value).strip().rstrip("px"))
+    except (TypeError, ValueError):
+        return None
+
+
 def figma_layout(project_id: str) -> dict[str, Any] | None:
     layout = load(project_id)
     if layout is None:
@@ -409,6 +423,11 @@ def figma_layout(project_id: str) -> dict[str, Any] | None:
             "x": x - origin[0], "y": y - origin[1], "w": w, "h": h,
             "fill": style["background-color"], "radius": style["border-radius"],
             "border": style["border-top"], "opacity": float(style["opacity"] or 1),
+            # Flex/padding subset the plugin needs to apply Auto Layout where
+            # the captured source itself uses flexbox.
+            "style": {
+                k: style[k] for k in _FIGMA_STYLE_KEYS if style.get(k) not in (None, "")
+            },
         }
         if node["tag"] == "svg":
             item["svg"] = node["svg"]
@@ -433,6 +452,8 @@ def figma_layout(project_id: str) -> dict[str, Any] | None:
                     "size": float(style["font-size"].rstrip("px") or 16),
                     "weight": int(float(style["font-weight"] or 400)),
                     "align": style["text-align"],
+                    "lineHeight": _px_or_none(style["line-height"]),
+                    "letterSpacing": _px_or_none(style["letter-spacing"]),
                 })
         if node["tag"] == "input":
             hint = node["attrs"].get("placeholder") or node["attrs"].get("value")
