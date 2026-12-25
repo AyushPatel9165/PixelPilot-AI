@@ -99,6 +99,8 @@ export function ScreenshotUpload({
       <p className="mt-2 text-xs leading-5 text-muted">
         Files are stored locally by the API (never sent to third parties) and
         appear in the analysis reference preview after the project is created.
+        Automatic analysis of screenshot content is not supported yet — no
+        vision model is configured.
       </p>
 
       {(error || sourceError) && (

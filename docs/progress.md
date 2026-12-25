@@ -39,8 +39,9 @@ secrets, `apps/api/data/`, `PixelPilot-AI/` or patch files; do not push.
 - [x] 5. Figma tests — test `buildLayout` with a mock `figma` object.
 - [x] 6. Validation — web UI and exported report show every
       design-validation check with status and reason.
-- [ ] 7. Screenshot reference — use a vision model only if already
-      configured; otherwise show "not supported yet".
+- [x] 7. Screenshot reference — use a vision model only if already
+      configured; otherwise show "not supported yet". (None configured —
+      honest notice implemented.)
 - [ ] 8. README — run steps and limitations.
 
 ## Log
@@ -122,3 +123,16 @@ secrets, `apps/api/data/`, `PixelPilot-AI/` or patch files; do not push.
   for the GitHub project contains all checks, each with a reason.
   Tests: backend export assertion extended; new `ValidationTable` and
   `ProjectExportPage` web tests (web 34 passed, backend 282 passed).
+- Item 7 (done): audited — no vision model is configured anywhere (no
+  LLM/vision keys or calls; only `FIGMA_API_TOKEN`). Screenshot-only
+  projects previously auto-ran the demo fixture pipeline, presenting
+  invented content as if derived from the screenshots. Now: the create
+  page only auto-starts the pipeline when a website URL is present,
+  shows an explicit amber "Screenshot-reference analysis is not
+  supported yet — no vision model is configured" notice for
+  screenshot-only projects, and the upload guidance says the same.
+  Backend 422/409 guards for live mode without a URL now append the
+  same honest sentence for screenshot-bearing projects. Tests:
+  `CreateProjectPage` web test (notice shown, no `/pipeline` call;
+  URL path still auto-starts live), backend message assertions.
+  Web 36 passed; backend analyses+pipeline 18 passed.

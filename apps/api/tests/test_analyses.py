@@ -216,6 +216,10 @@ def test_restricted_live_requires_website_url(client: TestClient):
         client, project_id, {"mode": "restricted_live", "fixture_id": None}
     )
     assert response.status_code == 422, response.text
+    # Screenshot-only projects get the honest "not supported yet" wording:
+    # no vision model is configured, so screenshots are never analysed.
+    assert "not supported yet" in response.json()["detail"]
+    assert "no vision model is configured" in response.json()["detail"]
 
 
 def test_analysis_list_excludes_missing_project(client: TestClient):
