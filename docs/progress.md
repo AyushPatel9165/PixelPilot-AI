@@ -178,3 +178,35 @@ secrets, `apps/api/data/`, `PixelPilot-AI/` or patch files; do not push.
   Live re-run of the Vercel URL from the sandbox still stops at the
   egress proxy (TLS EOF on fetch) — on a machine with internet +
   Chromium the rendered-DOM path now supplies the sections.
+- Session 3 fresh verification (2026-12-26, "do not trust old reports"):
+  Step 0 checked — no `screenshot-feature.patch` is attached (uploads
+  contain only `MASTER_PROMPT.md`; the unrelated Arena `coding.patch`
+  has no `screenshot_reference`), and
+  `apps/api/app/services/screenshot_reference.py` is absent, so nothing
+  was applied; screenshot reference stays honestly "not supported yet".
+  Suites re-run from scratch: backend **285 passed**, web **36 passed**
+  + typecheck/lint/build clean, plugin **9/9** + `node --check` OK.
+  Chromium install re-attempted and **blocked exactly**: download of
+  Chrome for Testing 153.0.8010.12 (playwright chromium v1243) from
+  `cdn.playwright.dev` fails `ECONNRESET` (sandbox egress allowlist).
+  Live API+web runs re-driven through the real endpoints: name
+  `github` and URL `https://github.com/` both resolve to
+  `https://github.com`, 29 sections, all 4 stages completed, QA
+  9 passed/0 failed/4 skipped; manual New Project flow (valid enums)
+  201 + pipeline 202 → completed; all 14 web routes serve; downloads
+  verified (source.zip 24,667 B, agent.zip 31,046 B, archive.json
+  embeds `design_validation`); API logs scanned — no tracebacks.
+  Delivery at 1440/768/390: `frame_dimensions` passes (12 sections at
+  each width); the 3 failures are sandbox-caused, reported honestly:
+  `typography` + `payload_tokens` (linked-CSS host
+  `github.githubassets.com` unreachable, curl 000; analyzer log
+  `css_sheets=0/31`) and `visual_match` (no Chromium binary →
+  template fallback). Portfolio URL live re-run still stops at
+  egress: analysis `ConnectError: TLS/SSL connection has been closed
+  (EOF)` (curl 000) — the rendered-DOM fix itself is covered by the
+  3 unit tests and needs internet+Chromium on the user's machine.
+  Added opt-in real-UI Playwright tests
+  (`apps/api/tests/test_ui_playwright.py`: Agent name run, New Project,
+  every project page + export download, console/page/request error
+  collection) — gated by `PIXELPILOT_E2E_UI=1`, skip with explicit
+  reason when Chromium/servers are absent. README updated.

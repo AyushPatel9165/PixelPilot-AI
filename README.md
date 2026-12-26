@@ -171,10 +171,26 @@ FIGMA_API_TOKEN=figd_...
 ## Tests & CI
 
 ```bash
-cd apps/api && python -m pytest tests -q   # 282 backend tests
+cd apps/api && python -m pytest tests -q   # 285 backend tests (+3 opt-in Playwright UI tests, skipped by default)
 cd apps/web && npm run typecheck && npm run lint && npm test && npm run build   # 36 web tests
 node --test figma-plugin/code.test.mjs   # 9 plugin tests (mock figma object)
 ```
+
+Real-UI Playwright tests live in `apps/api/tests/test_ui_playwright.py`.
+They drive the actual web UI in Chromium (AI Agent name run, New Project,
+every project page, export downloads with console/page-error/request
+collection) and are **opt-in**, because they need the servers and a
+browser binary:
+
+```bash
+python -m playwright install chromium   # one-time (apps/api venv)
+# start API (uvicorn, port 8000) and web (npm run dev, port 5173), then:
+PIXELPILOT_E2E_UI=1 python -m pytest tests/test_ui_playwright.py -q
+```
+
+On Windows PowerShell, set the flag with `$env:PIXELPILOT_E2E_UI="1"`
+first. Without the flag — or without Chromium installed — the tests
+**skip with an explicit reason**; they never fake a pass.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs backend tests, frontend
 typecheck/lint/build, and builds both Docker images on every push.
